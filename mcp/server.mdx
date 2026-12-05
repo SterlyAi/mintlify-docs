@@ -25,30 +25,36 @@ New workflows, rules and profiles are saved as drafts, so the agent can try them
 
 ## Before you start
 
-Open the [Dev Hub](https://admin.filecheck.io/devhub) in your Filecheck dashboard, under **API keys**, and copy a secret key (`sk_…`). Create one per AI tool and label it, so you can revoke one without the others. The key goes in your AI tool's settings or on the Filecheck sign-in page; the model never sees it.
+ChatGPT and Claude only need your Filecheck sign-in: the email and password you use for the dashboard. For Claude Desktop, Claude Code, Cursor, VS Code and Codex, open the [Dev Hub](https://admin.filecheck.io/devhub) in your Filecheck dashboard, under **API keys**, and copy a secret key (`sk_…`). Create one per AI tool and label it, so you can revoke one without the others. The key goes in your AI tool's settings; the model never sees it.
 
 <Warning>
   The secret key grants full API access to your account. Keep it in your MCP client's local settings or a server-side environment variable, never in a repository or a browser. You can revoke it in the Dev Hub at any time.
 </Warning>
 
-Chat apps connect to the hosted server and sign in: you paste a secret key once, on a Filecheck page, and the app gets its own access from then on. Coding tools can run the server locally with `npx`, which needs [Node.js](https://nodejs.org) 18 or later; the local server reads files straight from your disk and saves the fixed copy next to them. Either way, file bytes go to Filecheck over a presigned upload, never through the model's context.
+Chat apps connect to the hosted server and sign in once with your Filecheck account, and the app gets its own access from then on. Coding tools can run the server locally with `npx`, which needs [Node.js](https://nodejs.org) 18 or later; the local server reads files straight from your disk and saves the fixed copy next to them. Either way, file bytes go to Filecheck over a presigned upload, never through the model's context.
 
 ## ChatGPT
 
-1. **Add the server:** turn on developer mode and add a custom MCP server ([OpenAI's guide](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt) shows where, for your plan). Name it Filecheck, use the URL `https://api.filecheck.io/mcp` and choose **OAuth** authentication.
-2. **Connect:** ChatGPT opens a Filecheck page. Paste your secret key and click **Allow access**.
+<Card title="Add to ChatGPT" icon="plug" href="https://chatgpt.com/plugins/plugin_asdk_app_6afc45a197ec81919363972b197fbd61" horizontal>
+  Filecheck in ChatGPT's plugin directory.
+</Card>
+
+1. **Install:** open [Filecheck in ChatGPT's plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6afc45a197ec81919363972b197fbd61) and click **Install plugin**.
+2. **Sign in:** ChatGPT opens a Filecheck page. Enter the email and password you use for the Filecheck dashboard and click **Allow access**. If your login belongs to several Filecheck accounts, choose which one to connect.
 3. **Test:** ask *"Which workflows does my Filecheck account have?"*
+
+You can also add Filecheck yourself as a custom MCP server in developer mode ([OpenAI's guide](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt) shows where, for your plan): name it Filecheck, use the URL `https://api.filecheck.io/mcp` and choose **OAuth** authentication, then sign in as above.
 
 ChatGPT can't hand a file attached to the chat to Filecheck. Give it a link to the file instead: any public URL that downloads it, such as a shared Dropbox or Google Drive link.
 
 <Note>
-  ChatGPT keeps the list of tools it saw when you added the server. When Filecheck adds new tools, open the connection in ChatGPT's settings, click **Refresh**, and start a new chat. On a Business or Enterprise workspace, an admin may need to refresh it.
+  If you added Filecheck as a custom server in developer mode, ChatGPT keeps the list of tools it saw when you added it. When Filecheck adds new tools, open the connection in ChatGPT's settings, click **Refresh**, and start a new chat. On a Business or Enterprise workspace, an admin may need to refresh it.
 </Note>
 
 ## Claude
 
 1. **Add the connector:** on claude.ai, open **Settings → Connectors** and click **Add custom connector**. Name it Filecheck and use the URL `https://api.filecheck.io/mcp`.
-2. **Connect:** click **Connect**. Claude opens a Filecheck page: paste your secret key and click **Allow access**.
+2. **Connect:** click **Connect**. Claude opens a Filecheck page: enter the email and password you use for the Filecheck dashboard and click **Allow access**.
 3. **Test:** ask *"Which workflows does my Filecheck account have?"*
 
 The connector then works in Claude on the web, desktop and mobile. If your organization only allows connectors an admin has approved, ask them to add it.
@@ -152,7 +158,7 @@ claude mcp add --transport http filecheck https://api.filecheck.io/mcp \
 The hosted server has the same tools, minus local files: sources are links or files uploaded earlier, and `save_artifact` is not available. Long jobs return `pending: true` after about 20 seconds; the agent then polls with `get_job`.
 
 <Note>
-  A signed-in app acts with the same access as the secret key you pasted. Revoking that key in the Dev Hub disconnects the app at its next request.
+  Signing in creates a secret key for the app on your account, labelled with the app's name (or uses the key you pasted under **Use a secret key instead**). The app acts with that key's access, and revoking it in the Dev Hub disconnects the app at its next request.
 </Note>
 
 ## Example requests
