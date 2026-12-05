@@ -28,8 +28,8 @@ Keep my secret key out of any file I commit, and tell me what you changed.
     | Cursor | Add `"filecheck": { "command": "npx", "args": ["-y", "filecheck-mcp"], "env": { "FILECHECK_API_KEY": "<key>" } }` under `mcpServers` in `~/.cursor/mcp.json`. |
     | VS Code | Add the server with a `promptString` input (`password: true`) to `.vscode/mcp.json`, as in [MCP server → VS Code](/mcp/server#vs-code); VS Code asks the user for the key. |
     | Claude Desktop | Add the same `npx` entry under `mcpServers` in `claude_desktop_config.json` ([MCP server → Claude Desktop](/mcp/server#claude-desktop)), then ask the user to restart Claude Desktop. |
-    | Claude | You can't add it yourself. Tell the user to add a custom connector with the URL `https://api.filecheck.io/mcp`, then paste their key on the Filecheck page that opens. Steps: [MCP server](/mcp/server#claude). |
-    | ChatGPT | You can't add it yourself. Tell the user to add a custom MCP server with the URL `https://api.filecheck.io/mcp` (OAuth), then paste their key on the Filecheck page that opens. Steps: [MCP server](/mcp/server#chatgpt). |
+    | Claude | You can't add it yourself. Tell the user to add a custom connector with the URL `https://api.filecheck.io/mcp`, then sign in with their Filecheck email and password on the Filecheck page that opens. Steps: [MCP server](/mcp/server#claude). |
+    | ChatGPT | You can't add it yourself. Tell the user to open [Filecheck in ChatGPT's plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6afc45a197ec81919363972b197fbd61), click **Install plugin**, and sign in with their Filecheck email and password. Steps: [MCP server](/mcp/server#chatgpt). |
     | Anything else | A remote MCP server over Streamable HTTP at `https://api.filecheck.io/mcp`, with the header `Authorization: Bearer <key>`. |
 
     The local server needs Node.js 18 or later (`node --version`).
