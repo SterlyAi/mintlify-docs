@@ -35,10 +35,17 @@
 	gtag('js', new Date());
 	gtag('config', GA_ID);
 
-	var s = document.createElement('script');
-	s.async = true;
-	s.src = 'https://www.googletagmanager.com/gtag/js?id=' + GA_ID;
-	document.head.appendChild(s);
+	// Same bot filter as the site's ConsentBanner.astro: headless automation
+	// (navigator.webdriver) and a crawler that reports a 1280x1200 screen, which
+	// no real monitor has (138 zero-engagement "users" in 28 days, mostly from
+	// Singapore, Nov-Dec 2026). Never load the tag for either.
+	var botScreen = window.screen && screen.width === 1280 && screen.height === 1200;
+	if (!navigator.webdriver && !botScreen) {
+		var s = document.createElement('script');
+		s.async = true;
+		s.src = 'https://www.googletagmanager.com/gtag/js?id=' + GA_ID;
+		document.head.appendChild(s);
+	}
 
 	if (!needsConsent || stored) return;
 
