@@ -42,6 +42,15 @@ const intake = fc.elements.create('intake', {
 <ParamField path="artworkTiming" type="'checkout' | 'either' | 'after_order'" default="checkout">
   When the product collects its artwork. With `'either'` the upload is optional; with `'after_order'` the Element shows a note instead of an upload box. Both report `status: 'idle'` with `canProceed: true` before any upload, so a gated **Add to cart** stays enabled, and the artwork is collected after the order. See [Artwork after checkout](/configuration/artwork-after-checkout).
 </ParamField>
+<ParamField path="context" type="IntakeContext | null">
+  What the customer is ordering: size, pages, bleed and so on. The very first check uses it. The same as calling [`setContext()`](#tell-the-check-what-was-ordered) before `mount()`.
+</ParamField>
+<ParamField path="orderToken" type="string">
+  Artwork after checkout on your own page: the order token from [`GET /orders/{id}/upload-link`](/api-reference/orders/get-an-order-upload-link). Use it with `itemId`. See [Your own artwork page](/configuration/artwork-after-checkout#your-own-artwork-page).
+</ParamField>
+<ParamField path="itemId" type="string">
+  With `orderToken`: the order line this upload is for.
+</ParamField>
 <ParamField path="locale" type="string">
   Locale for the widget UI, for example `en-US`.
 </ParamField>
@@ -69,9 +78,97 @@ intake.respondToProof(true);     // approve a soft-proof gate
 intake.setConnector({ /* … */ }); // replace the active connector
 intake.applyNow();               // re-run the connector against the last facts
 
+intake.setContext({ artworkSize: { width_mm: 85, height_mm: 55 } }); // what is being ordered
+intake.context;                  // the context in use, or null
+
 intake.unmount();
 ```
 
 <Note>
   `intake.on(...)` returns an unsubscribe function. See [Events](/element/events).
+</Note>
+
+## Tell the check what was ordered
+
+One Workflow can serve every size of a product. Pass what the customer ordered and the file is checked against that size, page count and finish, not the defaults saved in the profile.
+
+Pass it when you create the Element, or call `setContext()` at any time:
+
+```js
+const intake = fc.elements.create('intake', {
+  workflowId: 'wf_…',
+  context: { artworkSize: { width_mm: 85, height_mm: 55 } },
+});
+
+// later, when the customer picks another size
+intake.setContext({ artworkSize: { width_mm: 90, height_mm: 50 } });
+```
+
+- **Replace, not merge.** Send the whole context on every call. Keys you leave out go back to the profile.
+- **`null` clears it**, so the profile applies exactly as saved.
+- **Safe before `mount()`.** The first check then uses it.
+- **A file already uploaded is checked again** against the new context. Nothing is uploaded twice. `canProceed` is `false` until the new verdict arrives.
+- The Element fires a [`context` event](/element/events) when the context changes. A call with the same values does nothing.
+
+### Context keys
+
+All sizes are millimetres. Every key is optional.
+
+| Key | Shape | What it sets |
+| --- | --- | --- |
+| `artworkSize` | `{ width_mm, height_mm }` | The finished (trim) size. Send both: a width alone is ignored. For raster files it is also the print size the resolution is judged at. |
+| `bleed` | `{ required_mm }` | The bleed the finish needs. |
+| `safety` | `{ min_mm }` | The safe margin from the trim edge. |
+| `pageCount` | `{ min, max }` | Pages expected. Set `min` and `max` the same for an exact count, for example `2` for a double-sided card. |
+| `fileCount` | `{ min, max }` | Files expected. This is not the order quantity: 50 identical banners is still one file. |
+| `sheet` | `{ across: 'short' \| 'long' }` | Gang sheets (DTF film, roll media): which side of the image runs across the film, when the file could be read either way round. |
+
+How it is applied:
+
+- **Either orientation is accepted.** An `artworkSize` of 85 × 55 mm also passes a 55 × 85 mm file, unless the profile has an orientation check switched on.
+- **It only adjusts checks the profile has switched on.** A context never turns on a check the profile has switched off. Colour, fonts, image quality and structure still come from the profile.
+- **Drill holes, hems and eyelets** are a larger `safety` margin, and where the finish needs it, more `bleed`.
+- **Quantity and other options don't affect the check.** Leave them out.
+
+### Example: a size dropdown with a custom size
+
+```html
+<select id="size">
+  <option value="85x55">Business card (85 × 55 mm)</option>
+  <option value="148x210">A5 (148 × 210 mm)</option>
+  <option value="custom">Custom size</option>
+</select>
+<input id="width"  type="number" placeholder="Width (mm)"  hidden>
+<input id="height" type="number" placeholder="Height (mm)" hidden>
+<div id="fc-slot"></div>
+```
+
+```js
+const size   = document.querySelector('#size');
+const width  = document.querySelector('#width');
+const height = document.querySelector('#height');
+
+function contextFromPage() {
+  const custom = size.value === 'custom';
+  width.hidden = height.hidden = !custom;
+  const [w, h] = custom
+    ? [Number(width.value), Number(height.value)]
+    : size.value.split('x').map(Number);
+  // No size yet (custom with empty boxes): check against the profile as saved.
+  return w > 0 && h > 0 ? { artworkSize: { width_mm: w, height_mm: h } } : null;
+}
+
+const intake = fc.elements.create('intake', {
+  workflowId: 'wf_…',
+  context: contextFromPage(),
+});
+intake.mount('#fc-slot');
+
+for (const el of [size, width, height]) {
+  el.addEventListener('change', () => intake.setContext(contextFromPage()));
+}
+```
+
+<Note>
+  A [connector](/configuration/connectors) with **Read from my product page** entries does the same thing without code. Use one or the other on a product: when both set the context, the last one to change wins.
 </Note>

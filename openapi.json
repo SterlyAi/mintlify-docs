@@ -798,12 +798,13 @@
           "Orders"
         ],
         "summary": "Capture an order",
-        "description": "Records a commerce order and links its line items (and their Filecheck `jobId`s) to the caller. Shaped for WooCommerce (`source: \"wp\"`), OpenCart (`\"oc\"`) and PrestaShop (`\"ps\"`).\n\n**Artwork after checkout:** for a line bought without a file, send `awaitArtwork: true` and the line's `workflowId`, plus the order number customers see as `orderName`. Filecheck then keeps the order for the customer's [upload page](https://filecheck.io/docs/configuration/artwork-after-checkout), and [`GET /orders/{id}/upload-link`](https://filecheck.io/docs/api-reference/orders/get-an-order-upload-link) returns its signed link. Send only paid or committed orders. Sending the same order again is safe; jobs already uploaded for its lines are kept.",
+        "description": "Records a paid order and links its lines (and the Filecheck `jobId`s uploaded for them on the product page) to your account. Send `orderId` in the body as well as the path: the body's value is the one recorded. Leave `source` out for your own cart; it defaults to `wp` and is only a label.\n\n**Artwork after checkout:** for a line bought without a file, send `awaitArtwork: true` and the line's `workflowId`, plus the order number customers see as `orderName` and `customer.email`. Filecheck then keeps the order for the customer's [upload page](https://filecheck.io/docs/configuration/artwork-after-checkout), and [`GET /orders/{id}/upload-link`](https://filecheck.io/docs/api-reference/orders/get-an-order-upload-link) returns its signed link and order token.\n\n**Per-line context:** a line may carry `context`, the same object as a job's `context` (artworkSize, bleed, safety, pageCount, fileCount, sheet). The file uploaded for that line is checked against it, and the customer's browser cannot change it. A context that does not match the schema refuses the whole order with `400` `invalid_context`, naming the line in `itemId` and `param`.\n\nSend only paid or committed orders. Sending the same order again is safe: jobs already linked to its lines are kept, and lines not uploaded yet take the new `context` (leave it out to keep the stored one, send `null` to clear it).",
         "parameters": [
           {
             "name": "id",
             "in": "path",
             "required": true,
+            "description": "Your order id. Send the same value as `orderId` in the body.",
             "schema": {
               "type": "string"
             }
@@ -831,11 +832,11 @@
             }
           },
           "400": {
-            "description": "Validation error",
+            "description": "`invalid_context`: a line's `context` does not match the schema. `itemId` and `param` (`items[n].context`) name the line; nothing was saved.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/OrderContextError"
                 }
               }
             }
@@ -859,7 +860,7 @@
           "Orders"
         ],
         "summary": "Get an order upload link",
-        "description": "The signed link to the order on your hosted [upload page](https://filecheck.io/docs/configuration/artwork-after-checkout), where the customer uploads artwork after checkout for the lines that still need it, and approves proofs. Valid for 60 days; each call returns a fresh link. Put it in the order emails your store sends. `404` when no line of the order is waiting for artwork.",
+        "description": "The signed link to the order on your hosted [upload page](https://filecheck.io/docs/configuration/artwork-after-checkout), where the customer uploads artwork after checkout for the lines that still need it, and approves proofs. Put it in the order emails your store sends.\n\nAlso returns `token`, the order token the link carries, and each line's `workflowId` and `context`, so you can collect the artwork on [your own page](https://filecheck.io/docs/configuration/artwork-after-checkout#your-own-artwork-page) instead: mount one Element per line with `orderToken` and the line's `itemId`. Treat the token like the link: anyone holding it can upload to the order.\n\nThe link and token are valid for 60 days; each call returns new ones. `404` when no line of the order collects artwork after checkout.",
         "parameters": [
           {
             "name": "id",
@@ -882,16 +883,6 @@
               }
             }
           },
-          "400": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "401": {
             "description": "Missing or invalid key",
             "content": {
@@ -903,7 +894,7 @@
             }
           },
           "404": {
-            "description": "No line of this order is waiting for artwork",
+            "description": "No line of this order collects artwork after checkout",
             "content": {
               "application/json": {
                 "schema": {
@@ -4570,7 +4561,7 @@
           "Webhooks"
         ],
         "summary": "List webhook events",
-        "description": "Every event a webhook can subscribe to.",
+        "description": "Every event a webhook can subscribe to. `job.completed` is sent each time a job completes (again after a patched job completes). `order.ready` is sent once per order when every line has a job that ran its workflow: a failed delivery counts as run (`delivered: false`), a job that errored or was skipped holds it back. `proof.ready` is not sent yet.",
         "responses": {
           "200": {
             "description": "OK",
@@ -5208,6 +5199,22 @@
                     "maximum": 500
                   }
                 }
+              },
+              "sheet": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "across"
+                ],
+                "description": "Image gang sheets (DTF film, roll media): which side of the image runs across the film, as the customer said. Only matters when a raster sheet could be read either way round (`measurements.sheet.ambiguous`); without it Filecheck takes the reading whose resolution is nearest the profile's target. Re-read from the stored report, no new analysis.",
+                "properties": {
+                  "across": {
+                    "enum": [
+                      "short",
+                      "long"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -5476,6 +5483,22 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 500
+                  }
+                }
+              },
+              "sheet": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "across"
+                ],
+                "description": "Image gang sheets (DTF film, roll media): which side of the image runs across the film, as the customer said. Only matters when a raster sheet could be read either way round (`measurements.sheet.ambiguous`); without it Filecheck takes the reading whose resolution is nearest the profile's target. Re-read from the stored report, no new analysis.",
+                "properties": {
+                  "across": {
+                    "enum": [
+                      "short",
+                      "long"
+                    ]
                   }
                 }
               }
@@ -6915,10 +6938,12 @@
               "oc",
               "ps"
             ],
-            "default": "wp"
+            "default": "wp",
+            "description": "A label for the cart the order came from. Leave it out for your own cart."
           },
           "orderId": {
-            "type": "string"
+            "type": "string",
+            "description": "Your order id. Required: send the same value as the `{id}` in the path."
           },
           "orderName": {
             "type": "string",
@@ -6954,10 +6979,10 @@
                     "string",
                     "null"
                   ],
-                  "description": "The Filecheck job uploaded for this line before checkout, if any."
+                  "description": "The Filecheck job uploaded for this line on the product page, if any."
                 },
                 "itemId": {
-                  "description": "Your line id. Identifies the line on the upload page."
+                  "description": "Your line id. Keep it stable: a re-post matches lines by it, and it names the line on the upload page and in the `order.ready` webhook."
                 },
                 "productId": {},
                 "name": {
@@ -6975,7 +7000,116 @@
                 "workflowId": {
                   "type": "string",
                   "description": "With `awaitArtwork`: the Workflow the line's artwork is checked against (`wf_…`)."
+                },
+                "context": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/OrderLineContext"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What this line was ordered as (size, pages, finish): the file uploaded for it is checked against this, and the browser cannot change it. On a re-post, leave it out to keep the stored context or send `null` to clear it; a line already uploaded keeps the context its file was checked against."
                 }
+              }
+            }
+          }
+        }
+      },
+      "OrderLineContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "What the shopper configured for one order line (finished size, page count, finish). The same shape as a job's context (POST /jobs `context`): when the hosted order page creates the job for this line, this context is the job's context, and the shopper's browser cannot replace it.",
+        "properties": {
+          "artworkSize": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Finished (trim) size of the product ordered. Sets the allowed page size, and the print target that makes effective-DPI checks meaningful for raster uploads. Both dimensions are required for the page-size check to move — a width alone would widen the check to 'anything this wide', so it is ignored.",
+            "properties": {
+              "width_mm": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100000
+              },
+              "height_mm": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100000
+              }
+            }
+          },
+          "pageCount": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "How many pages this order expects. Set min === max for an exact count (e.g. a double-sided card is 2).",
+            "properties": {
+              "min": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              }
+            }
+          },
+          "fileCount": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "How many separate files this order expects. Note this is NOT the order quantity — five identical banners is still one file.",
+            "properties": {
+              "min": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          },
+          "bleed": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Bleed the chosen finish requires — a hemmed banner needs far more than one trimmed to size. Moves both the bleed-box requirement and the matching content-coverage allowance together.",
+            "properties": {
+              "required_mm": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 500
+              }
+            }
+          },
+          "safety": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Safe margin the chosen finish requires (eyelets and pole pockets eat into it). Unlike the others this threshold reaches the analyzer, so changing it on an existing job forces a full re-check rather than a re-read of the stored report.",
+            "properties": {
+              "min_mm": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 500
+              }
+            }
+          },
+          "sheet": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "across"
+            ],
+            "description": "Image gang sheets (DTF film, roll media): which side of the image runs across the film, as the customer said. Only matters when a raster sheet could be read either way round (`measurements.sheet.ambiguous`); without it Filecheck takes the reading whose resolution is nearest the profile's target. Re-read from the stored report, no new analysis.",
+            "properties": {
+              "across": {
+                "enum": [
+                  "short",
+                  "long"
+                ]
               }
             }
           }
@@ -6992,7 +7126,35 @@
             "items": {
               "type": "string"
             },
-            "description": "Jobs linked to the order by this call."
+            "description": "Product-page jobs linked to the order by this call."
+          }
+        }
+      },
+      "OrderContextError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "boolean",
+            "const": true
+          },
+          "code": {
+            "type": "string",
+            "const": "invalid_context"
+          },
+          "message": {
+            "type": "string",
+            "description": "Which line, and what is wrong with its context."
+          },
+          "itemId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `itemId` of the line at fault."
+          },
+          "param": {
+            "type": "string",
+            "description": "Where it is, for example `items[1].context`."
           }
         }
       },
@@ -7005,6 +7167,10 @@
           "url": {
             "type": "string",
             "description": "Signed link to the order on the upload page: `https://upload.filecheck.io/o/…`."
+          },
+          "token": {
+            "type": "string",
+            "description": "The order token the link carries. Pass it as `orderToken` to mount the Element on your own page. Anyone holding it can upload to this order; valid for 60 days."
           },
           "orderName": {
             "type": "string"
@@ -7020,6 +7186,7 @@
           },
           "items": {
             "type": "array",
+            "description": "The lines collected after checkout.",
             "items": {
               "type": "object",
               "properties": {
@@ -7037,7 +7204,26 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "The job started for this line, if any. Pass it as `jobId` to resume it."
+                },
+                "workflowId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The Workflow the line is checked against."
+                },
+                "context": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/OrderLineContext"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The line's context, as sent with the order, or null."
                 }
               }
             }
@@ -7640,6 +7826,60 @@
                     "description": "Margin in mm from the trim edge, e.g. 20 for eyelets."
                   }
                 }
+              },
+              "cover": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "description": "For a paper choice on a book cover page: how thick one interior page is, which sets the spine width.",
+                "properties": {
+                  "caliper_mm": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 5,
+                    "description": "Thickness of one page in mm, e.g. 0.0572 for white paper or 0.0635 for cream."
+                  },
+                  "extra_mm": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Added to the spine on top of pages x caliper, e.g. for a hardcover hinge."
+                  }
+                }
+              }
+            }
+          },
+          "coverSpec": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Paper thickness to use when the page has no paper control (a paper choice mapped to a cover caliper wins), and fixed allowances added to the cover size.",
+            "properties": {
+              "caliper_mm": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 5,
+                "description": "Thickness of one page in mm, e.g. 0.0572 for white paper."
+              },
+              "extra_mm": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Added to the cover width in mm: a paperback's spine allowance, or a hardcover casewrap's boards and hinges (about 35 mm)."
+              },
+              "extra_height_mm": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Added to the cover height in mm: a hardcover casewrap's board overhang at head and tail (about 6 mm). The wrap itself is checked as bleed."
               }
             }
           },
@@ -7703,7 +7943,8 @@
                     "field": {
                       "enum": [
                         "sides",
-                        "finishing"
+                        "finishing",
+                        "paper"
                       ]
                     }
                   },
@@ -7744,6 +7985,7 @@
                         "artworkSize",
                         "bleed",
                         "safety",
+                        "cover",
                         null
                       ]
                     }
@@ -7766,6 +8008,7 @@
                     "target": {
                       "enum": [
                         "artworkSize",
+                        "cover",
                         null
                       ]
                     }
@@ -7792,6 +8035,7 @@
                       "enum": [
                         "pageCount",
                         "fileCount",
+                        "cover",
                         null
                       ]
                     }
@@ -7821,9 +8065,10 @@
                   "pages",
                   "sides",
                   "files",
-                  "finishing"
+                  "finishing",
+                  "paper"
                 ],
-                "description": "What the control means. width / height: one measurement, converted to mm (drives artworkSize by default). size: one control holding both, e.g. \"3000 x 1000 mm\"; needs `pattern` with width and height groups (drives artworkSize). pages: number of pages (drives pageCount). files: number of separate files (drives fileCount). sides and finishing: a choice looked up in `map` (sides typically sets pageCount, finishing sets bleed and safety). Built-in selectors tried after customSelector: width: input[name=\"width\"], #width, input[data-dimension=\"width\"], input[name=\"dimension_width\"], input[name=\"banner_width\"], .product-width input (height likewise); size: select[name=\"size\"], #size, input[name=\"size\"], [data-option=\"size\"]; pages: input[name=\"pages\"], #pages, select[name=\"pages\"], [data-option=\"pages\"]; sides: select[name=\"sides\"], input[name=\"sides\"]:checked, #sides, [data-option=\"sides\"]; files: input[name=\"files\"], select[name=\"files\"], [data-option=\"files\"]; finishing: select[name=\"finishing\"], input[name=\"finishing\"]:checked, #finishing, [data-option=\"finishing\"]."
+                "description": "What the control means. width / height: one measurement, converted to mm (drives artworkSize by default). size: one control holding both, e.g. \"3000 x 1000 mm\"; needs `pattern` with width and height groups (drives artworkSize). pages: number of pages (drives pageCount). files: number of separate files (drives fileCount). sides, finishing and paper: a choice looked up in `map` (sides typically sets pageCount, finishing sets bleed and safety, paper sets the cover caliper). Built-in selectors tried after customSelector: width: input[name=\"width\"], #width, input[data-dimension=\"width\"], input[name=\"dimension_width\"], input[name=\"banner_width\"], .product-width input (height likewise); size: select[name=\"size\"], #size, input[name=\"size\"], [data-option=\"size\"]; pages: input[name=\"pages\"], #pages, select[name=\"pages\"], [data-option=\"pages\"]; sides: select[name=\"sides\"], input[name=\"sides\"]:checked, #sides, [data-option=\"sides\"]; files: input[name=\"files\"], select[name=\"files\"], [data-option=\"files\"]; finishing: select[name=\"finishing\"], input[name=\"finishing\"]:checked, #finishing, [data-option=\"finishing\"]; paper: select[name=\"paper\"], input[name=\"paper\"]:checked, #paper, [data-option=\"paper\"]."
               },
               "customSelector": {
                 "$ref": "#/components/schemas/Connector/definitions/customSelector"
@@ -7886,9 +8131,14 @@
                   "fileCount",
                   "bleed",
                   "safety",
+                  "cover",
                   null
                 ],
-                "description": "What the value drives. Default (null) follows the field: width, height and size drive artworkSize; pages drives pageCount; files drives fileCount. A width or height entry can instead drive bleed or safety (the measurement becomes the bleed or safe margin in mm); a pages or files entry can drive pageCount or fileCount. Choice fields ignore this and use `map`."
+                "description": "What the value drives. Default (null) follows the field: width, height and size drive artworkSize; pages drives pageCount; files drives fileCount; paper drives cover. A width or height entry can instead drive bleed or safety (the measurement becomes the bleed or safe margin in mm); a pages or files entry can drive pageCount or fileCount. cover is for a wraparound book cover: width, height or size entries give the book's trim size, a pages entry gives the page count, and a paper choice gives the page thickness; once all are read, the required artwork size becomes 2 x trim width + pages x thickness (+ extra) by trim height. If any piece is missing the product's own size applies. Choice fields ignore this and use `map`."
+              },
+              "cover": {
+                "$ref": "#/components/schemas/Connector/definitions/coverSpec",
+                "description": "target cover only: the page thickness and spine allowance to use when the page has no paper control, e.g. { \"caliper_mm\": 0.0572 }."
               },
               "map": {
                 "type": [
@@ -7902,7 +8152,7 @@
                 "additionalProperties": {
                   "$ref": "#/components/schemas/Connector/definitions/contextFragment"
                 },
-                "description": "For sides and finishing: each option value on the page (as read, also tried lower-cased) mapped to what it requires, e.g. { \"single\": { \"pageCount\": { \"min\": 1, \"max\": 1 } }, \"double\": { \"pageCount\": { \"min\": 2, \"max\": 2 } } } or { \"hem_eyelets\": { \"bleed\": { \"required_mm\": 25 }, \"safety\": { \"min_mm\": 20 } } }. An option missing from the map yields nothing. Ignored for other fields."
+                "description": "For sides, finishing and paper: each option value on the page (as read, also tried lower-cased) mapped to what it requires, e.g. { \"single\": { \"pageCount\": { \"min\": 1, \"max\": 1 } }, \"double\": { \"pageCount\": { \"min\": 2, \"max\": 2 } } } or { \"hem_eyelets\": { \"bleed\": { \"required_mm\": 25 }, \"safety\": { \"min_mm\": 20 } } } or { \"white\": { \"cover\": { \"caliper_mm\": 0.0572 } } }. An option missing from the map yields nothing. Ignored for other fields."
               },
               "watch": {
                 "$ref": "#/components/schemas/Connector/definitions/domEvents",
@@ -8065,7 +8315,7 @@
       },
       "Destination": {
         "title": "Destination",
-        "description": "Where a job's finished, print-ready files go once the job completes successfully. A destination is a reusable Library record: a workflow lists the destinations it delivers to in workflow.delivery.destinationIds (and only delivers while workflow.delivery.enabled is not false), and one destination can serve any number of workflows. `kind` picks the transport and `params` holds that transport's settings: email (download links mailed out), webhook (a JSON POST with download links, e.g. into Zapier), or one of the hotfolder kinds s3, sftp and ftp, which copy the files themselves into a folder the print shop's prepress or MIS system watches. Delivery runs once per job, after the job reaches done (never for previews or failed jobs); each destination is tried once and a failure on one does not stop the others. Files are named after the product (e.g. Business_Cards.pdf, or Business_Cards-1.pdf, Business_Cards-2.pdf when a job has several). Secret params (sftp/ftp password, sftp privateKey and passphrase, webhook headerValue) are write-only: send them as plain strings and they are encrypted on save; they read back masked as ********, and sending ******** back unchanged keeps the stored value. Use the destination test action to send a sample delivery (a one-page Sample_Product.pdf for order TEST-1001) through the real transport before pointing a workflow at it. Changing `kind` on an existing destination: also null out the old kind's params (JSON Merge Patch keeps keys you don't send).",
+        "description": "Where a job's finished, print-ready files go once the job completes successfully. A destination is a reusable Library record: a workflow lists the destinations it delivers to in workflow.delivery.destinationIds (and only delivers while workflow.delivery.enabled is not false), and one destination can serve any number of workflows. `kind` picks the transport and `params` holds that transport's settings: email (download links mailed out), webhook (a JSON POST with download links, e.g. into Zapier), or one of the hotfolder kinds s3, sftp and ftp, which copy the files themselves into a folder the print shop's prepress or MIS system watches. Delivery runs once per job, after the job reaches done (never for previews or failed jobs); each destination is tried once and a failure on one does not stop the others. Files are named after the product (e.g. Business_Cards.pdf, or Business_Cards-1.pdf, Business_Cards-2.pdf when a job has several). Secret params (sftp/ftp password, sftp privateKey and passphrase, webhook headerValue, s3 secretAccessKey) are write-only: send them as plain strings and they are encrypted on save; they read back masked as ********, and sending ******** back unchanged keeps the stored value. Use the destination test action to send a sample delivery (a one-page Sample_Product.pdf for order TEST-1001) through the real transport before pointing a workflow at it. Changing `kind` on an existing destination: also null out the old kind's params (JSON Merge Patch keeps keys you don't send).",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -8081,7 +8331,7 @@
               "sftp",
               "ftp"
             ],
-            "description": "The transport. email: mails download links (no files attached) to an address, by default the shopper who placed the order. webhook: POSTs a JSON envelope with download links to a URL. s3: writes the files into an Amazon S3 bucket. sftp: uploads over SSH (SFTP). ftp: uploads over FTP or FTPS. s3, sftp and ftp are hotfolder kinds: they accept path tokens and metadata sidecars."
+            "description": "The transport. email: mails download links (no files attached) to an address, by default the shopper who placed the order. webhook: POSTs a JSON envelope with download links to a URL. s3: writes the files into an Amazon S3 bucket, or a bucket on an S3-compatible store such as Cloudflare R2 (params.endpoint). sftp: uploads over SSH (SFTP). ftp: uploads over FTP or FTPS. s3, sftp and ftp are hotfolder kinds: they accept path tokens and metadata sidecars."
           },
           "title": {
             "type": "string",
@@ -8095,7 +8345,7 @@
           },
           "params": {
             "type": "object",
-            "description": "The settings for `kind`; each kind accepts only its own keys. email: to, cc, bcc, replyTo, subject, attachMetadata, includeMetadata, templateId, linkExpiryHours. webhook: url (required), headerName, headerValue (secret), includeLinks, linkExpiryHours, meta. s3: bucket (required), region, access, roleArn, externalId, acl, prefix, plus the sidecar fields. sftp: host and username (required), port, password and/or privateKey (secrets, one required), passphrase (secret), path, plus the sidecar fields. ftp: host (required), port, username, password (secret), secure, path, plus the sidecar fields. Sidecar fields (s3/sftp/ftp): sidecar, sidecarFormat, sidecarTemplate, sidecarExt, includeFullReport."
+            "description": "The settings for `kind`; each kind accepts only its own keys. email: to, cc, bcc, replyTo, subject, attachMetadata, includeMetadata, templateId, linkExpiryHours. webhook: url (required), headerName, headerValue (secret), includeLinks, linkExpiryHours, meta. s3: bucket (required), region, access, roleArn, externalId, endpoint, forcePathStyle, accessKeyId, secretAccessKey (secret), acl, prefix, plus the sidecar fields. sftp: host and username (required), port, password and/or privateKey (secrets, one required), passphrase (secret), path, plus the sidecar fields. ftp: host (required), port, username, password (secret), secure, path, plus the sidecar fields. Sidecar fields (s3/sftp/ftp): sidecar, sidecarFormat, sidecarTemplate, sidecarExt, includeFullReport."
           },
           "secretsSet": {
             "type": "object",
@@ -8111,6 +8361,9 @@
                 "type": "boolean"
               },
               "headerValue": {
+                "type": "boolean"
+              },
+              "secretAccessKey": {
                 "type": "boolean"
               }
             },
@@ -8402,7 +8655,7 @@
             "required": [
               "bucket"
             ],
-            "description": "Amazon S3 hotfolder: each file is written as an object in the print shop's bucket. FileCheck writes either by assuming a role in the shop's AWS account (access role: the shop creates a role whose trust policy allows FileCheck's AWS account, from the destination setup action, with the condition sts:ExternalId = externalId, and grants it s3:PutObject and s3:PutObjectAcl on arn:aws:s3:::<bucket>/<prefix>/*) or with its own credentials (access policy: the shop's bucket policy grants FileCheck's account those two actions).",
+            "description": "S3 hotfolder: each file is written as an object in the print shop's bucket. On Amazon S3, FileCheck writes either by assuming a role in the shop's AWS account (access role: the shop creates a role whose trust policy allows FileCheck's AWS account, from the destination setup action, with the condition sts:ExternalId = externalId, and grants it s3:PutObject and s3:PutObjectAcl on arn:aws:s3:::<bucket>/<prefix>/*) or with its own credentials (access policy: the shop's bucket policy grants FileCheck's account those two actions). On an S3-compatible store such as Cloudflare R2, set endpoint and access keys: FileCheck writes with the shop's accessKeyId and secretAccessKey (access keys), region auto, and never sends an ACL. Example for R2: { bucket: 'prepress-inbox', endpoint: 'https://<account id>.r2.cloudflarestorage.com', region: 'auto', access: 'keys', accessKeyId: '…', secretAccessKey: '…' }.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/Destination/definitions/hotfolderRules"
@@ -8433,7 +8686,10 @@
                   "not": {
                     "properties": {
                       "access": {
-                        "const": "policy"
+                        "enum": [
+                          "policy",
+                          "keys"
+                        ]
                       }
                     },
                     "required": [
@@ -8446,6 +8702,92 @@
                     "externalId"
                   ]
                 }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "access": {
+                      "const": "keys"
+                    }
+                  },
+                  "required": [
+                    "access"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "accessKeyId",
+                    "secretAccessKey"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "endpoint"
+                  ],
+                  "properties": {
+                    "endpoint": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "accessKeyId",
+                    "secretAccessKey"
+                  ],
+                  "properties": {
+                    "access": {
+                      "const": "keys"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "access": {
+                      "enum": [
+                        "role",
+                        "policy"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "access"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "endpoint": false,
+                    "forcePathStyle": false,
+                    "accessKeyId": false,
+                    "secretAccessKey": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "region": {
+                      "const": "auto"
+                    }
+                  },
+                  "required": [
+                    "region"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "endpoint"
+                  ],
+                  "properties": {
+                    "endpoint": {
+                      "type": "string"
+                    }
+                  }
+                }
               }
             ],
             "properties": {
@@ -8456,16 +8798,39 @@
               },
               "region": {
                 "type": "string",
-                "pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
-                "description": "The bucket's AWS region, e.g. us-east-1. Defaults to eu-central-1 (FileCheck's own region), so set it whenever the bucket lives elsewhere or writes will fail."
+                "pattern": "^(auto|[a-z]{2}(-[a-z]+)+-\\d)$",
+                "description": "The bucket's region, e.g. us-east-1. On Amazon S3 it defaults to eu-central-1 (FileCheck's own region), so set it whenever the bucket lives elsewhere or writes will fail. auto is for an S3-compatible endpoint (Cloudflare R2 uses auto, and auto is the default when endpoint is set); it is refused without an endpoint."
               },
               "access": {
                 "type": "string",
                 "enum": [
                   "role",
-                  "policy"
+                  "policy",
+                  "keys"
                 ],
-                "description": "How FileCheck gets write access. role (recommended): assume roleArn with externalId. policy: the bucket policy grants FileCheck's AWS account directly; roleArn is then ignored. Omitted: behaves as role when roleArn is set and as policy when it is not."
+                "description": "How FileCheck gets write access. role (recommended on Amazon S3): assume roleArn with externalId. policy: the bucket policy grants FileCheck's AWS account directly; roleArn is then ignored. keys: write with the shop's own accessKeyId and secretAccessKey (required with an endpoint, e.g. Cloudflare R2, which has no roles); roleArn and externalId are then ignored. With role or policy, endpoint, forcePathStyle and the access keys are refused (send null to remove them when switching). Omitted: keys when endpoint or both access keys are set, else role when roleArn is set, else policy."
+              },
+              "endpoint": {
+                "type": "string",
+                "maxLength": 512,
+                "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$",
+                "description": "The S3 API endpoint of an S3-compatible store, as an https origin with no path, e.g. https://<account id>.r2.cloudflarestorage.com for Cloudflare R2 (https://<account id>.eu.r2.cloudflarestorage.com for an EU-jurisdiction bucket). Omit it for Amazon S3. Needs accessKeyId and secretAccessKey (access keys). The host must be public: addresses inside a network (loopback, private, link-local, metadata) are refused when the destination is used."
+              },
+              "forcePathStyle": {
+                "type": "boolean",
+                "default": false,
+                "description": "With an endpoint: address the bucket in the path (https://<endpoint>/<bucket>/<key>) instead of as a subdomain (https://<bucket>.<endpoint>/<key>). Turn it on for stores without virtual-hosted buckets and for bucket names with dots. R2 accepts either."
+              },
+              "accessKeyId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9+/=._-]+$",
+                "description": "Access key id of the shop's API token (for R2: an R2 API token with Object Read & Write on the bucket). Used with access keys; required with an endpoint."
+              },
+              "secretAccessKey": {
+                "$ref": "#/components/schemas/Destination/definitions/secret",
+                "description": "Secret access key belonging to accessKeyId. Write-only: encrypted on save and read back as ********; sending ******** keeps the stored one."
               },
               "roleArn": {
                 "type": "string",
@@ -8487,7 +8852,7 @@
                   "private",
                   "bucket-owner-read"
                 ],
-                "description": "Canned ACL set on each object. Omit it for the bucket default; buckets with ACLs disabled (the AWS default since 2023) reject any ACL except bucket-owner-full-control. With access policy, bucket-owner-full-control makes sure the shop owns the delivered files."
+                "description": "Canned ACL set on each object. Omit it for the bucket default; buckets with ACLs disabled (the AWS default since 2023) reject any ACL except bucket-owner-full-control. With access policy, bucket-owner-full-control makes sure the shop owns the delivered files. Ignored with an endpoint: R2 and most S3-compatible stores do not take ACLs, so none is sent."
               },
               "prefix": {
                 "$ref": "#/components/schemas/Destination/definitions/remotePath",
@@ -10151,7 +10516,7 @@
                 "properties": {
                   "allowed": {
                     "type": "array",
-                    "description": "Accepted finished (trim) sizes in millimetres, without bleed. Either orientation passes: 85 x 55 also accepts 55 x 85. US sizes in mm: 8.5 x 11 in = 215.9 x 279.4. Required (non-empty) when the check is enabled.",
+                    "description": "Accepted finished (trim) sizes in millimetres, without bleed. Either orientation passes: 85 x 55 also accepts 55 x 85. US sizes in mm: 8.5 x 11 in = 215.9 x 279.4. Required (non-empty) when the check is enabled, unless size_from_order is true.",
                     "items": {
                       "type": "object",
                       "additionalProperties": false,
@@ -10174,6 +10539,10 @@
                         }
                       }
                     }
+                  },
+                  "size_from_order": {
+                    "type": "boolean",
+                    "description": "The size comes from each order instead of this profile: a connector on the product page (or the order's context.artworkSize) supplies it, for products whose size the shopper configures, such as a book cover sized from its trim, page count and paper. allowed may then be empty, and with no size on the order any size passes. Default false."
                   },
                   "tolerance_mm": {
                     "type": "number",
@@ -10243,15 +10612,29 @@
                   "properties": {
                     "target": {
                       "type": "object",
-                      "required": [
-                        "allowed"
-                      ],
-                      "properties": {
-                        "allowed": {
-                          "type": "array",
-                          "minItems": 1
+                      "anyOf": [
+                        {
+                          "required": [
+                            "allowed"
+                          ],
+                          "properties": {
+                            "allowed": {
+                              "type": "array",
+                              "minItems": 1
+                            }
+                          }
+                        },
+                        {
+                          "required": [
+                            "size_from_order"
+                          ],
+                          "properties": {
+                            "size_from_order": {
+                              "const": true
+                            }
+                          }
                         }
-                      }
+                      ]
                     }
                   }
                 }
@@ -12347,7 +12730,7 @@
           "image.colorspace": {
             "type": "object",
             "additionalProperties": false,
-            "description": "Image colour spaces: fails when an image's PDF colour-space name (DeviceCMYK, DeviceRGB, DeviceGray, ICCBased (DeviceCMYK), Indexed, Separation, DeviceN, Lab) contains none of the allowed values, compared case-insensitively. Empty = the check does nothing. No automatic repair.",
+            "description": "Image colour spaces: fails when an image's PDF colour space (DeviceCMYK, DeviceRGB, DeviceGray, ICCBased (DeviceCMYK), Indexed, Separation, DeviceN, Lab) is neither of an allowed colour family nor contains an allowed name, compared case-insensitively. Empty = the check does nothing. No automatic repair.",
             "properties": {
               "id": {
                 "const": "image.colorspace",
@@ -12396,7 +12779,7 @@
                       ]
                     },
                     "uniqueItems": true,
-                    "description": "Accepted colour-space fragments, e.g. ['cmyk', 'gray']. Use 'gray' for grayscale images: 'grayscale' (what the dashboard stores) matches no PDF colour-space name, so with it grayscale images fail."
+                    "description": "Accepted colour spaces, e.g. ['cmyk', 'grayscale']. Colour families match any space of that family ('gray' and 'grayscale' both accept DeviceGray and ICCBased gray; 'cmyk' accepts DeviceCMYK and ICCBased CMYK); structural names (iccbased, indexed, separation, devicen) match by name."
                   }
                 }
               },
@@ -15083,7 +15466,7 @@
           "raster.tac": {
             "type": "object",
             "additionalProperties": false,
-            "description": "Total ink of the image once converted to CMYK: fails when any pixel's cyan + magenta + yellow + black exceeds max_percent. Autofix: converts the image to CMYK through icc_alias, whose gamut mapping caps the ink.",
+            "description": "Total ink of the image in CMYK (a CMYK image's own ink values; other images after conversion): fails when cyan + magenta + yellow + black exceeds max_percent over at least 0.01% of the inked (non-transparent) pixels, so single stray pixels don't count. Autofix: converts the image to CMYK through icc_alias, whose gamut mapping caps the ink.",
             "properties": {
               "id": {
                 "const": "raster.tac",
@@ -16078,7 +16461,7 @@
       },
       "Webhook": {
         "title": "Webhook",
-        "description": "An HTTPS endpoint FileCheck calls when events happen on your account: jobs created, completed or delivered, proofs ready or approved, settings changed, credits running low. Each call is a JSON POST signed with X-FileCheck-Signature (the hex HMAC-SHA256 of the raw body, keyed with your Auth Key). Delivery is attempted once; the webhook records the last status it got.",
+        "description": "An HTTPS endpoint FileCheck calls when events happen on your account: jobs created, completed or delivered, orders ready, proofs approved, settings changed, credits running low. Each call is a JSON POST signed with X-FileCheck-Signature (the hex HMAC-SHA256 of the raw body, keyed with your Auth Key). Each call waits up to 5 seconds for an answer. A 5xx, 429, timeout or network error is retried, up to 3 attempts in all (2 s, then 4 s, apart); any other 4xx is not retried. The webhook records the last status it got.",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -18864,6 +19247,10 @@
           },
           "group": {
             "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "When the event is sent, where that needs saying. Absent on most events."
           }
         }
       },

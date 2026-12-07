@@ -1,6 +1,6 @@
 ---
 title: "Events"
-description: "Subscribe to the Element lifecycle: ready, status, facts, ui, error, proof, scene, and destroy."
+description: "Subscribe to the Element lifecycle: ready, status, facts, context, ui, error, proof, scene, and destroy."
 ---
 
 Subscribe with `intake.on(event, handler)`. It returns an unsubscribe function.
@@ -10,6 +10,7 @@ Subscribe with `intake.on(event, handler)`. It returns an unsubscribe function.
 | `ready` | The iframe is ready | `{ ui }` (resolved UI) |
 | `status` | Job state changes | [`IntakeStatusPayload`](/reference/status-payload) |
 | `facts` | File measurements update | [`IntakeFacts`](/reference/facts) |
+| `context` | What the file is checked against changes, from [`setContext()`](/element/create-and-mount#tell-the-check-what-was-ordered) or a connector reading the page | the new context, or `null` when cleared |
 | `ui` | UI changes after `update()` | the new UI |
 | `error` | A recoverable iframe error | `{ code, message }` |
 | `proof` | A soft-proof is ready | [`ProofPayload`](/concepts/soft-proofing) |
@@ -38,3 +39,13 @@ intake.on('facts', (facts) => {
 ```
 
 See [Facts](/reference/facts) for the full shape, or [Connectors](/element/connectors) to map facts onto page controls without custom code.
+
+## Follow the context
+
+`facts` says what the file is. `context` says what the customer asked for: the size, pages and finish the file is checked against.
+
+```js
+intake.on('context', (context) => {
+  console.log(context?.artworkSize); // { width_mm: 85, height_mm: 55 }, or undefined
+});
+```

@@ -94,7 +94,12 @@ Client options: `new Filecheck('sk_…', { baseUrl?, timeoutMs?, maxRetries?, fe
 
 ```ts
 app.post('/hooks/filecheck', express.raw({ type: 'application/json' }), (req, res) => {
-  const event = fc.webhooks.constructEvent(req.body, null, null, { verify: false });
+  const event = fc.webhooks.constructEvent(
+    req.body,
+    req.get('X-FileCheck-Signature'),
+    process.env.FILECHECK_AUTH_KEY,   // your account's Auth Key
+  ); // throws WebhookSignatureError when the signature doesn't match
+  const name = req.get('X-FileCheck-Event'); // e.g. 'job.completed', 'order.ready'
   if (event.type === 'job.completed') {
     // event.payload — typed: id, status, outcome, tasks[], …
   }
@@ -102,7 +107,7 @@ app.post('/hooks/filecheck', express.raw({ type: 'application/json' }), (req, re
 });
 ```
 
-Always pass the **raw** request body (`express.raw`, `await request.text()`). Webhook [signature verification](/server/webhooks) is not yet live; `{ verify: false }` is the explicit, temporary opt-in for unsigned payloads, and the helper is designed so verification becomes the default without a breaking change once the signing scheme ships.
+Always pass the **raw** request body (`express.raw`, `await request.text()`). Account webhooks are [signed](/server/webhooks#verify-the-signature) with your Auth Key. `event.type` is read from the payload's shape and knows `job.completed` and `job.created`; for every other event use the `X-FileCheck-Event` header. The [per-job `webhook`](/server/webhooks#the-per-job-webhook) on `POST /jobs` is not signed: parse it with `{ verify: false }` and authenticate it with your own headers.
 
 ## Errors and retries
 

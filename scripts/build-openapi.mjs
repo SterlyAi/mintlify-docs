@@ -71,6 +71,15 @@ const JobsPreflightPost = loadSchema('jobs-preflight-post.json', 'JobsPreflightP
 const JobsOptimizePost  = loadSchema('jobs-optimize-post.json', 'JobsOptimizePost');
 const JobsValidatePost  = loadSchema('jobs-validate-post.json', 'JobsValidatePost');
 
+// POST /orders items[].context: the job context ($defs/context of
+// jobs-post.json), which order-line-context.json points at by a cross-file
+// $ref. Inlined here as its own component, with that file's description.
+const orderLineContextFile = path.join(SCHEMA_DIR, 'order-line-context.json');
+const OrderLineContext = {
+  ...structuredClone(JobsPost.$defs.context),
+  ...(fs.existsSync(orderLineContextFile) && { description: JSON.parse(fs.readFileSync(orderLineContextFile, 'utf8')).description }),
+};
+
 const json = (ref) => ({ 'application/json': { schema: { $ref: ref } } });
 const errorResponses = {
   '400': { description: 'Validation error', content: json('#/components/schemas/Error') },
@@ -117,7 +126,7 @@ const responseOnly = {
   Deleted: { type: 'object', properties: { id: { type: 'string' }, deleted: { type: 'boolean', const: true } } },
   DestinationTest: { type: 'object', description: 'What the test delivery did: whether it connected and wrote the sample file, and the error when it did not.', additionalProperties: true },
   WebhookTest: { type: 'object', properties: { ok: { type: 'boolean' }, status: { type: ['integer', 'null'], description: 'The HTTP status your endpoint answered.' }, error: { type: ['string', 'null'] } } },
-  WebhookEvent: { type: 'object', properties: { key: { type: 'string' }, label: { type: 'string' }, group: { type: 'string' } } },
+  WebhookEvent: { type: 'object', properties: { key: { type: 'string' }, label: { type: 'string' }, group: { type: 'string' }, description: { type: 'string', description: 'When the event is sent, where that needs saying. Absent on most events.' } } },
   StoreProduct: {
     type: 'object',
     properties: {
@@ -248,22 +257,26 @@ const spec = {
       post: {
         tags: ['Orders'],
         summary: 'Capture an order',
-        description: 'Records a commerce order and links its line items (and their Filecheck `jobId`s) to the caller. Shaped for WooCommerce (`source: "wp"`), OpenCart (`"oc"`) and PrestaShop (`"ps"`).\n\n**Artwork after checkout:** for a line bought without a file, send `awaitArtwork: true` and the line\'s `workflowId`, plus the order number customers see as `orderName`. Filecheck then keeps the order for the customer\'s [upload page](https://filecheck.io/docs/configuration/artwork-after-checkout), and [`GET /orders/{id}/upload-link`](https://filecheck.io/docs/api-reference/orders/get-an-order-upload-link) returns its signed link. Send only paid or committed orders. Sending the same order again is safe; jobs already uploaded for its lines are kept.',
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        description: 'Records a paid order and links its lines (and the Filecheck `jobId`s uploaded for them on the product page) to your account. Send `orderId` in the body as well as the path: the body\'s value is the one recorded. Leave `source` out for your own cart; it defaults to `wp` and is only a label.\n\n**Artwork after checkout:** for a line bought without a file, send `awaitArtwork: true` and the line\'s `workflowId`, plus the order number customers see as `orderName` and `customer.email`. Filecheck then keeps the order for the customer\'s [upload page](https://filecheck.io/docs/configuration/artwork-after-checkout), and [`GET /orders/{id}/upload-link`](https://filecheck.io/docs/api-reference/orders/get-an-order-upload-link) returns its signed link and order token.\n\n**Per-line context:** a line may carry `context`, the same object as a job\'s `context` (artworkSize, bleed, safety, pageCount, fileCount, sheet). The file uploaded for that line is checked against it, and the customer\'s browser cannot change it. A context that does not match the schema refuses the whole order with `400` `invalid_context`, naming the line in `itemId` and `param`.\n\nSend only paid or committed orders. Sending the same order again is safe: jobs already linked to its lines are kept, and lines not uploaded yet take the new `context` (leave it out to keep the stored one, send `null` to clear it).',
+        parameters: [{ name: 'id', in: 'path', required: true, description: 'Your order id. Send the same value as `orderId` in the body.', schema: { type: 'string' } }],
         requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/OrderRequest' } } } },
-        responses: { '200': { description: 'Order captured', content: json('#/components/schemas/OrderResponse') }, ...errorResponses },
+        responses: {
+          '200': { description: 'Order captured', content: json('#/components/schemas/OrderResponse') },
+          '400': { description: '`invalid_context`: a line\'s `context` does not match the schema. `itemId` and `param` (`items[n].context`) name the line; nothing was saved.', content: json('#/components/schemas/OrderContextError') },
+          '401': errorResponses['401'],
+        },
       },
     },
     '/orders/{id}/upload-link': {
       get: {
         tags: ['Orders'],
         summary: 'Get an order upload link',
-        description: 'The signed link to the order on your hosted [upload page](https://filecheck.io/docs/configuration/artwork-after-checkout), where the customer uploads artwork after checkout for the lines that still need it, and approves proofs. Valid for 60 days; each call returns a fresh link. Put it in the order emails your store sends. `404` when no line of the order is waiting for artwork.',
+        description: 'The signed link to the order on your hosted [upload page](https://filecheck.io/docs/configuration/artwork-after-checkout), where the customer uploads artwork after checkout for the lines that still need it, and approves proofs. Put it in the order emails your store sends.\n\nAlso returns `token`, the order token the link carries, and each line\'s `workflowId` and `context`, so you can collect the artwork on [your own page](https://filecheck.io/docs/configuration/artwork-after-checkout#your-own-artwork-page) instead: mount one Element per line with `orderToken` and the line\'s `itemId`. Treat the token like the link: anyone holding it can upload to the order.\n\nThe link and token are valid for 60 days; each call returns new ones. `404` when no line of the order collects artwork after checkout.',
         parameters: [{ name: 'id', in: 'path', required: true, description: 'Your order id, as sent to `POST /orders/{id}`.', schema: { type: 'string' } }],
         responses: {
           '200': { description: 'OK', content: json('#/components/schemas/OrderUploadLink') },
-          '404': { description: 'No line of this order is waiting for artwork', content: json('#/components/schemas/Error') },
-          ...errorResponses,
+          '404': { description: 'No line of this order collects artwork after checkout', content: json('#/components/schemas/Error') },
+          '401': errorResponses['401'],
         },
       },
     },
@@ -305,8 +318,8 @@ const spec = {
       OrderRequest: {
         type: 'object',
         properties: {
-          source: { type: 'string', enum: ['wp', 'oc', 'ps'], default: 'wp' },
-          orderId: { type: 'string' },
+          source: { type: 'string', enum: ['wp', 'oc', 'ps'], default: 'wp', description: 'A label for the cart the order came from. Leave it out for your own cart.' },
+          orderId: { type: 'string', description: 'Your order id. Required: send the same value as the `{id}` in the path.' },
           orderName: { type: 'string', description: 'The order number customers see, for example `#1001`. Customers type it on the upload page; a leading `#` is optional there.' },
           orderNumber: { type: 'string' },
           status: { type: 'string' }, currency: { type: 'string' }, total: {},
@@ -316,28 +329,56 @@ const spec = {
             items: {
               type: 'object',
               properties: {
-                jobId: { type: ['string', 'null'], description: 'The Filecheck job uploaded for this line before checkout, if any.' },
-                itemId: { description: 'Your line id. Identifies the line on the upload page.' },
+                jobId: { type: ['string', 'null'], description: 'The Filecheck job uploaded for this line on the product page, if any.' },
+                itemId: { description: 'Your line id. Keep it stable: a re-post matches lines by it, and it names the line on the upload page and in the `order.ready` webhook.' },
                 productId: {}, name: { type: 'string' }, quantity: {}, sku: { type: 'string' }, total: {},
                 awaitArtwork: { type: 'boolean', description: 'Artwork after checkout: this line was bought without a file and is collected on the upload page.' },
                 workflowId: { type: 'string', description: 'With `awaitArtwork`: the Workflow the line\'s artwork is checked against (`wf_…`).' },
+                context: {
+                  oneOf: [{ $ref: '#/components/schemas/OrderLineContext' }, { type: 'null' }],
+                  description: 'What this line was ordered as (size, pages, finish): the file uploaded for it is checked against this, and the browser cannot change it. On a re-post, leave it out to keep the stored context or send `null` to clear it; a line already uploaded keeps the context its file was checked against.',
+                },
               },
             },
           },
         },
       },
+      OrderLineContext,
       OrderResponse: {
         type: 'object',
-        properties: { success: { type: 'boolean' }, affectedJobIds: { type: 'array', items: { type: 'string' }, description: 'Jobs linked to the order by this call.' } },
+        properties: { success: { type: 'boolean' }, affectedJobIds: { type: 'array', items: { type: 'string' }, description: 'Product-page jobs linked to the order by this call.' } },
+      },
+      OrderContextError: {
+        type: 'object',
+        properties: {
+          error: { type: 'boolean', const: true },
+          code: { type: 'string', const: 'invalid_context' },
+          message: { type: 'string', description: 'Which line, and what is wrong with its context.' },
+          itemId: { type: ['string', 'null'], description: 'The `itemId` of the line at fault.' },
+          param: { type: 'string', description: 'Where it is, for example `items[1].context`.' },
+        },
       },
       OrderUploadLink: {
         type: 'object',
         properties: {
           orderId: { type: 'string' },
           url: { type: 'string', description: 'Signed link to the order on the upload page: `https://upload.filecheck.io/o/…`.' },
+          token: { type: 'string', description: 'The order token the link carries. Pass it as `orderToken` to mount the Element on your own page. Anyone holding it can upload to this order; valid for 60 days.' },
           orderName: { type: 'string' },
           status: { type: 'string', enum: ['awaiting', 'partial', 'complete'], description: 'Whether none, some or all of the waiting lines have artwork.' },
-          items: { type: 'array', items: { type: 'object', properties: { itemId: { type: 'string' }, name: { type: ['string', 'null'] }, quantity: {}, jobId: { type: ['string', 'null'] } } } },
+          items: {
+            type: 'array',
+            description: 'The lines collected after checkout.',
+            items: {
+              type: 'object',
+              properties: {
+                itemId: { type: 'string' }, name: { type: ['string', 'null'] }, quantity: {},
+                jobId: { type: ['string', 'null'], description: 'The job started for this line, if any. Pass it as `jobId` to resume it.' },
+                workflowId: { type: ['string', 'null'], description: 'The Workflow the line is checked against.' },
+                context: { oneOf: [{ $ref: '#/components/schemas/OrderLineContext' }, { type: 'null' }], description: 'The line\'s context, as sent with the order, or null.' },
+              },
+            },
+          },
         },
       },
       Step: {

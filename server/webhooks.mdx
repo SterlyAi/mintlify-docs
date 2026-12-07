@@ -1,33 +1,260 @@
 ---
 title: "Webhooks"
-description: "Receive job results as they happen instead of polling the API."
+description: "Get a signed POST when jobs finish, files are delivered or an order's artwork is all in, instead of polling the API."
 ---
 
-Configure webhooks in the [Filecheck admin](https://admin.filecheck.io) to push results to your server without polling.
+A webhook is an HTTPS endpoint on your server that Filecheck calls when something happens on your account: a job finished, its files were delivered, every line of an order is ready.
+
+You manage webhooks with the [REST API](/api-reference/webhooks/create-a-webhook) (`/webhooks`) or by asking your AI assistant through the [MCP server](/mcp/delivery#webhooks). There is no screen for them in the dashboard yet.
+
+## Create a webhook
+
+```bash
+curl -X POST https://api.filecheck.io/webhooks \
+  -H "Authorization: Bearer sk_live_…" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://example.com/hooks/filecheck",
+    "events": ["job.completed", "order.ready"],
+    "description": "Order system"
+  }'
+```
+
+- `url` must be `https://` and reachable from the internet. Addresses inside a network (localhost, private ranges) are refused.
+- `events` lists the events it receives. [`GET /webhook-events`](/api-reference/webhooks/list-webhook-events) lists every key.
+- `headers` (optional) adds up to 10 headers of your own to every call, such as an `Authorization` header your endpoint checks. Their values read back as `********`.
+
+Send a test event with [`POST /webhooks/{id}/test`](/api-reference/webhooks/send-a-test-event). It delivers one `test` event straight away and returns the status your endpoint answered.
 
 ## Events
 
 | Event | Fires when |
 | --- | --- |
 | `job.created` | A job is created. |
-| `job.completed` | A job reaches a terminal status. |
-
-## Handling a webhook
-
-On `job.completed`, fetch the full job with your secret key and download `files[n].outputRef`:
-
-```bash
-curl https://api.filecheck.io/jobs/{jobId}?expand=runs \
-  -H "Authorization: Bearer sk_live_…"
-```
+| `job.status_changed` | A job's status changes. |
+| `job.completed` | A job reaches a final status. Sent each time it completes, so again if a changed job completes a second time. |
+| `job.delivered` | A job's files reached at least one of its [delivery destinations](/mcp/delivery). |
+| `task.intake_completed` | A file finishes its intake checks. |
+| `task.stream_started` | A file moves on to the steps after intake, such as fixes and proofs. |
+| `task.completed` | A file reaches a final status. |
+| `order.ready` | Every line of an order has finished. Once per order. See [order.ready](#order-ready). |
+| `proof.approved` | The customer approves a proof and the job carries on. |
+| `domain.updated` | Your settings are saved. |
+| `billing.credit_low` | Your credit balance runs low. |
+| `billing.credit_depleted` | Your credit balance reaches zero. |
+| `billing.jobs_blocked` | Job submissions are paused because credits ran out. |
+| `billing.overage` | A job used more credits than you had left. |
+| `billing.subscription_changed` | Your subscription changes. |
 
 <Note>
-  Respond `2xx` quickly and do any heavy work asynchronously.
+  `proof.ready` and `domain.created` appear in the event list, but Filecheck does not send them yet.
 </Note>
 
-<Warning>
-  **Signature verification — coming soon.** Verify each webhook's signature before trusting it. The signing scheme and full payload shape are being finalized.
+## What a call looks like
 
-  {/* TODO(filecheck): document the signature header, signing/HMAC scheme, and the webhook payload shape once finalized. */}
-  **TODO(filecheck): publish the signing scheme (header + algorithm) and the webhook payload shape.**
-</Warning>
+Each call is a JSON `POST`. The body is the event's payload only: the event name is in a header, not the body.
+
+| Header | Value |
+| --- | --- |
+| `X-FileCheck-Signature` | The hex HMAC-SHA256 of the raw body, keyed with your account's **Auth Key**. No prefix. |
+| `X-FileCheck-Event` | The event, for example `order.ready`. |
+| `X-FileCheck-Delivery` | A unique id for this delivery. Retries of it carry the same id. |
+| `User-Agent` | `FileCheck-Webhook/1.0` |
+| `Content-Type` | `application/json` |
+
+Your own `headers` are sent too.
+
+## Verify the signature
+
+Compute the HMAC-SHA256 of the **raw** request body with your Auth Key and compare it with `X-FileCheck-Signature`. Use the bytes you received: a body parsed and serialised again won't match.
+
+Your Auth Key is in the dashboard's store details, under **Auth Key**. Keep it on your server, like a secret key.
+
+<CodeGroup>
+```js Node.js (Express)
+import crypto from 'node:crypto';
+import express from 'express';
+
+const app = express();
+
+app.post('/hooks/filecheck', express.raw({ type: 'application/json' }), (req, res) => {
+  const expected = crypto
+    .createHmac('sha256', process.env.FILECHECK_AUTH_KEY)
+    .update(req.body)
+    .digest('hex');
+  const given = req.get('X-FileCheck-Signature') || '';
+  if (given.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) {
+    return res.sendStatus(401);
+  }
+
+  const event = req.get('X-FileCheck-Event');
+  const delivery = req.get('X-FileCheck-Delivery');
+  const payload = JSON.parse(req.body);
+
+  res.sendStatus(200);                   // answer first
+  handleEvent(delivery, event, payload); // then do the work
+});
+```
+
+```php PHP
+<?php
+$raw = file_get_contents('php://input');   // always the raw body
+$expected = hash_hmac('sha256', $raw, getenv('FILECHECK_AUTH_KEY'));
+$given = $_SERVER['HTTP_X_FILECHECK_SIGNATURE'] ?? '';
+
+if (!hash_equals($expected, $given)) {
+    http_response_code(401);
+    exit;
+}
+
+$event    = $_SERVER['HTTP_X_FILECHECK_EVENT'] ?? '';
+$delivery = $_SERVER['HTTP_X_FILECHECK_DELIVERY'] ?? '';
+$payload  = json_decode($raw, true);
+
+http_response_code(200);
+// queue $event / $payload for processing
+```
+</CodeGroup>
+
+The [Node.js](/integrations/node#webhooks) and [PHP](/integrations/php#webhooks) libraries do the same check in `constructEvent`.
+
+## Retries
+
+- Each attempt waits up to **5 seconds** for your answer.
+- A failed call is tried **up to 3 times** in all: again after 2 seconds, then after 4 more.
+- Filecheck retries on `5xx`, `429`, network errors and timeouts. It does not retry other `4xx` answers.
+- Redirects are not followed. Point the webhook at the final URL.
+- There is no long-term queue. After the third attempt the event is dropped, so reconcile with the API (for example [`GET /jobs?orderId=`](/server/verify-jobs)) if your endpoint was down.
+- Every attempt is listed in the dashboard under **Dev Hub**, in the logs.
+
+Because a retry can arrive after your endpoint already handled the first attempt, de-duplicate on `X-FileCheck-Delivery`. Events can also arrive out of order.
+
+<Note>
+  Answer `2xx` quickly and do any heavy work afterwards. A slow answer counts as a timeout and is retried.
+</Note>
+
+## Payloads
+
+### job.completed
+
+The job as it finished, with every file (`tasks`), their steps and output files. It carries ids, statuses, outcomes and file types, never storage locations: fetch files with [`GET /jobs/{id}`](/api-reference/jobs/get-a-job).
+
+```json
+{
+  "id": "job_…",
+  "status": "done",
+  "outcome": "pass",
+  "ruleId": "wf_…",
+  "channel": "client",
+  "customerId": "…",
+  "orderId": "5550001",
+  "policy": { "onFail": "reject" },
+  "metaData": { "itemId": "li_2", "intakeChannel": "order_page" },
+  "taskIds": ["task_…"],
+  "created": 1796650000,
+  "finalized": "2026-12-07T10:15:00.000Z",
+  "tasks": [{
+    "id": "task_…",
+    "status": "done",
+    "outcome": "pass",
+    "mimeType": "application/pdf",
+    "fileType": "pdf",
+    "clientRef": null,
+    "source": "…",
+    "originalArtifact": { "role": "…", "kind": "…", "mimeType": "application/pdf", "sizeBytes": 482113 },
+    "outputArtifacts": [{ "role": "…", "kind": "…", "label": "…", "stepId": "…", "stepType": "autofix", "mimeType": "application/pdf", "sizeBytes": 501872 }],
+    "steps": [{ "id": "…", "type": "preflight", "status": "done", "outcome": "pass", "reason": null, "outputs": [ … ], "ended": "…" }]
+  }]
+}
+```
+
+A payload over 200 KB is cut down and marked `"truncated": true`. In order, it drops the step `outputs`, then each file's detail (keeping `id`, `status`, `outcome`, `mimeType`, `fileType`, `clientRef`), then `metaData` and `taskIds`. If it is still too big, only `id`, `status`, `outcome`, `orderId` and `truncated` are sent.
+
+### job.delivered
+
+Sent once at least one destination received the files.
+
+```json
+{
+  "jobId": "job_…",
+  "orderId": "5550001",
+  "customerEmail": "pat@example.com",
+  "delivered": 1,
+  "failed": 0,
+  "fileCount": 1,
+  "destinations": [{ "id": "dest_…", "kind": "sftp", "ok": true }]
+}
+```
+
+No download links or credentials are included.
+
+### proof.approved
+
+```json
+{ "jobId": "job_…", "advanced": 1, "skipped": 0 }
+```
+
+`advanced` is how many files went on to the steps after the proof.
+
+### order.ready
+
+Sent once per order, when every line Filecheck tracks for it has finished. Use it to start production or tell the customer their order is complete.
+
+```json
+{
+  "orderId": "5550001",
+  "orderName": "#1001",
+  "customerEmail": "pat@example.com",
+  "items": [
+    { "itemId": "li_1", "jobId": "job_…", "outcome": "pass", "delivered": true },
+    { "itemId": "li_2", "jobId": "job_…", "outcome": "warn", "delivered": true }
+  ],
+  "readyAt": "2026-12-07T10:15:00.000Z"
+}
+```
+
+An order is ready when:
+
+- every line collected [after checkout](/configuration/artwork-after-checkout) has a file, and
+- every job linked to the order (those lines, and files uploaded on the product page) has finished: status `done` and, for a Workflow, its last step run. A job with no Workflow counts once it is done, unless its outcome is `fail` (the customer may still replace that file), and
+- where a job's Workflow delivers to destinations, delivery has run. A delivery that failed at every destination still counts; the line says `delivered: false`.
+
+In `items`:
+
+- `outcome` is the job's verdict: `pass`, `warn` or `fail`.
+- `delivered` is `true` when at least one destination received the files, `false` when delivery ran and none did, and `null` when the Workflow has no destinations.
+- `itemId` is `null` for a product-page job whose order line had no `itemId`.
+
+A job that ended in an error or was skipped never counts, so its order waits and `order.ready` is not sent. The order must have reached Filecheck, through a store plugin or [`POST /orders/{id}`](/api-reference/orders/capture-an-order). Sending it again never fires `order.ready` twice.
+
+### Other events
+
+| Event | Payload fields |
+| --- | --- |
+| `job.created` | `id`, `status`, `channel`, `ruleId`, `customerId`, `orderId`, `taskCount`, `created` |
+| `job.status_changed` | `id`, `status`, `wfPhase`, `outcome`, `ruleId`, `customerId`, `taskIds`, `modified` |
+| `task.intake_completed` | `id`, `jobId`, `wfPhase`, `wfKind`, `status`, `outcome`, `mimeType`, `fileType` |
+| `task.stream_started` | `id`, `jobId`, `wfKind`, `mimeType`, `fileType`, `streamSteps` |
+| `task.completed` | `id`, `jobId`, `status`, `outcome`, `mimeType`, `fileType`, `wfKind`, `wfPhase`, `clientRef`, `steps` |
+| `domain.updated` | `source`, `modified` |
+| `billing.credit_low`, `billing.credit_depleted`, `billing.jobs_blocked` | `creditsRemaining`, `lowThreshold`, `grace`, `plan` |
+| `billing.overage` | `jobId`, `overageCredits`, `packageType`, `remainingCredit`, `filename`, `pages` |
+| `billing.subscription_changed` | `plan`, `status`, `currentPeriodStart`, `currentPeriodEnd`, `credits`, `stripeCustomerId`, `stripeSubscriptionId` |
+| `test` | `event`, `timestamp`, `message` |
+
+## The per-job webhook
+
+`POST /jobs` also takes a `webhook` for that one job: `{ "url": "…", "headers": { … } }`. It is called once when the job reaches a final status, with the same job summary as `job.completed`, plus internal storage references (`sourceRefs`, `fileRef`, artifact buckets and keys) that the account event leaves out.
+
+It is not the same as an account webhook:
+
+- It is **not signed**. Authenticate it with your own `headers`, such as an `Authorization` token.
+- It is tried **once**, with a 10-second timeout, and redirects are not followed.
+
+Either way, fetch the full job with your secret key before acting on it:
+
+```bash
+curl "https://api.filecheck.io/jobs/{jobId}?expand=runs" \
+  -H "Authorization: Bearer sk_live_…"
+```

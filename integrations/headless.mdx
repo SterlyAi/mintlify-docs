@@ -78,7 +78,7 @@ Every request in this flow is server-to-server, authenticated with your [secret 
       -H "Authorization: Bearer sk_live_…"
     ```
 
-    **Webhook.** Pass a per-job `webhook` on submission (as in the example above, with optional `headers` for authenticating the callback), or configure account-level [webhooks](/server/webhooks) in the admin to receive `job.created` / `job.completed` for every job. Either way, fetch the full job when the callback arrives rather than trusting the payload alone.
+    **Webhook.** Pass a per-job `webhook` on submission (as in the example above, with optional `headers` for authenticating the callback; it is not signed), or create signed account-level [webhooks](/server/webhooks) with the API or MCP to receive `job.created` / `job.completed` for every job. Either way, fetch the full job when the callback arrives rather than trusting the payload alone.
   </Step>
   <Step title="Read the outcome and download the output">
     `?expand=runs` returns a flattened per-file summary — one entry per source — with the verdict and download links:
