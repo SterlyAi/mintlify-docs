@@ -3,6 +3,14 @@ title: "Changelog"
 description: "Notable changes to the Filecheck Element and API."
 ---
 
+<Update label="December 2026" description="Order context, order.ready, signed webhooks, Cloudflare R2">
+  - **Check against what was ordered:** the Element takes a [`context`](/element/create-and-mount#tell-the-check-what-was-ordered) create option and a `setContext()` method, so a file is checked at the size, page count and finish the customer chose. A `context` event reports changes.
+  - **Per-line size on orders:** [`POST /orders/{id}`](/api-reference/orders/capture-an-order) takes `items[].context`. The upload page checks each line against it and shows the size. A bad context is refused with `400` `invalid_context`.
+  - **Your own artwork page:** [`GET /orders/{id}/upload-link`](/api-reference/orders/get-an-order-upload-link) now returns the order `token` and each line's `workflowId` and `context`. Mount the Element with `orderToken` and `itemId` to collect artwork after checkout on your own site. See [Your own artwork page](/configuration/artwork-after-checkout#your-own-artwork-page).
+  - **Webhooks:** new [`order.ready`](/server/webhooks#order-ready) event, once every line of an order has finished. `job.completed` now reaches account webhooks. The [Webhooks](/server/webhooks) page now covers [signature verification](/server/webhooks#verify-the-signature) (`X-FileCheck-Signature`), the `X-FileCheck-Event` and `X-FileCheck-Delivery` headers, retries and payloads.
+  - **Cloudflare R2:** `s3` destinations take access keys and an `endpoint` for [R2 and other S3-compatible storage](/mcp/delivery#amazon-s3-and-cloudflare-r2). In the dashboard, choose **Access keys (Cloudflare R2, S3-compatible)**.
+</Update>
+
 <Update label="November 2026" description="Odoo module">
   - [Filecheck for Odoo](/tutorials/odoo-installation) on the Odoo Apps Store ([Odoo 18](https://apps.odoo.com/apps/modules/18.0/filecheck), [Odoo 17](https://apps.odoo.com/apps/modules/17.0/filecheck)), for Odoo eCommerce. It checks files on the product page, saves the print files on the sale order, and supports artwork after checkout.
 </Update>
