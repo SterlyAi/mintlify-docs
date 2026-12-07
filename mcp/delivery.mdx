@@ -1,9 +1,9 @@
 ---
 title: "Set up delivery with AI"
-description: "Let your AI assistant set up where finished files go (SFTP and FTP hotfolders, S3, email or a webhook), send a test delivery, and add webhooks for job and proof events."
+description: "Let your AI assistant set up where finished files go (SFTP and FTP hotfolders, Amazon S3 or Cloudflare R2, email or a webhook), send a test delivery, and add webhooks for job, order and proof events."
 ---
 
-When a job is done, Filecheck can deliver the print-ready files on its own: into the hotfolder your prepress or MIS system watches, into an S3 bucket, by email, or to a webhook such as a Zapier hook. Connected to the [Filecheck MCP server](/mcp/server), your AI assistant sets up the destination, tests it, and adds it to the workflows that should deliver there.
+When a job is done, Filecheck can deliver the print-ready files on its own: into the hotfolder your prepress or MIS system watches, into an Amazon S3 or Cloudflare R2 bucket, by email, or to a webhook such as a Zapier hook. Connected to the [Filecheck MCP server](/mcp/server), your AI assistant sets up the destination, tests it, and adds it to the workflows that should deliver there.
 
 ## Ask for it
 
@@ -36,12 +36,72 @@ More examples:
 </Steps>
 
 <Warning>
-  Passwords, private keys and webhook header values are write-only: they are encrypted when saved and always read back as `********`. If you'd rather not share one in the chat, ask the assistant to create the destination without it, then add it yourself in the dashboard under **Library → Destinations**.
+  Passwords, private keys, S3 secret access keys and webhook header values are write-only: they are encrypted when saved and always read back as `********`. If you'd rather not share one in the chat, ask the assistant to create the destination without it, then add it yourself in the dashboard under **Library → Destinations**.
 </Warning>
+
+## What gets delivered
+
+- **One file per uploaded file:** the fixed version where Filecheck changed it, otherwise the original. When the Workflow merges or zips the files, that one file is delivered instead.
+- **Named after the product:** `Business_Cards.pdf`, or `Business_Cards-1.pdf`, `Business_Cards-2.pdf` when a job has several files.
+- **An optional sidecar** next to each file on `s3`, `sftp` and `ftp`: a JSON file with the order, product, job and check results, or your own template, such as the XML your MIS expects. `includeFullReport` adds the full preflight report as JSON. The sidecar is uploaded after its file.
+- **Email** sends download links, not attachments. A **webhook** destination posts JSON with download links.
+
+### Folder layout
+
+Without tokens, the folder or key prefix you give is a root: files land in `<folder>/orders/<orderId>/` (or `<folder>/jobs/<jobId>/` when the job has no order). With any token, the path is the whole layout, and the file name is added unless the path uses `{filename}` or `{basename}`.
+
+| Token | Value |
+| --- | --- |
+| `{orderId}`, `{jobId}`, `{jobName}` | The order and the job |
+| `{product}`, `{sku}`, `{productId}`, `{itemId}`, `{quantity}` | The order line |
+| `{customer}` | The customer's email |
+| `{fileId}` (or `{taskId}`) | The file |
+| `{filename}`, `{basename}`, `{ext}` | `Business_Cards.pdf`, `Business_Cards`, `pdf` |
+| `{n}` | The file's number in the job, from 1 |
+| `{date}`, `{yyyy}`, `{mm}`, `{dd}` | The delivery date (`{date}` is `YYYYMMDD`) |
+| `{rand}` | 8 random characters |
+
+Values are made safe for paths, and an empty token drops its folder level. Custom sidecar templates also take `{customerName}`, `{orderStatus}`, `{currency}`, `{total}`, `{pages}`, `{minDpi}`, `{maxTac}`, `{spotColors}`, `{verdict}`, `{passCount}`, `{warnCount}` and `{failCount}`.
+
+## Amazon S3 and Cloudflare R2
+
+An `s3` destination writes into an Amazon S3 bucket, or a bucket on S3-compatible storage such as Cloudflare R2. `access` decides how Filecheck gets in:
+
+| `access` | In the dashboard | How Filecheck writes |
+| --- | --- | --- |
+| `role` | **Assume role (recommended)** | It assumes a role in your AWS account (`roleArn` and `externalId`). Amazon S3 only. |
+| `policy` | **Bucket policy grants our account** | Your bucket policy lets Filecheck's AWS account write. Amazon S3 only. |
+| `keys` | **Access keys (Cloudflare R2, S3-compatible)** | With your own `accessKeyId` and `secretAccessKey`. The only mode for R2 and other S3-compatible storage. |
+
+With access keys:
+
+- `endpoint` is the store's S3 API address, as an `https://` origin with no path. For R2: `https://<account id>.r2.cloudflarestorage.com` (`.eu.r2.cloudflarestorage.com` for an EU bucket). Leave it out for Amazon S3. It must be a public address.
+- `accessKeyId` and `secretAccessKey` are your key pair. For R2, create an R2 API token with **Object Read & Write** on the bucket. The secret is encrypted when saved and reads back as `********`.
+- `region` is `auto` for R2, and `auto` is the default when you set an endpoint. On Amazon S3 it is the bucket's region.
+- `forcePathStyle` puts the bucket in the path (`<endpoint>/<bucket>/…`) instead of the host name. Turn it on for stores that need it, such as MinIO, and for bucket names with dots. R2 takes either.
+- No ACL is sent to a custom endpoint, whatever `acl` says.
+
+```json
+{
+  "kind": "s3",
+  "title": "R2 prepress inbox",
+  "params": {
+    "bucket": "prepress-inbox",
+    "endpoint": "https://<account id>.r2.cloudflarestorage.com",
+    "region": "auto",
+    "access": "keys",
+    "accessKeyId": "…",
+    "secretAccessKey": "…",
+    "prefix": "filecheck/{orderId}"
+  }
+}
+```
+
+Send it to [`POST /destinations`](/api-reference/destinations/create-a-destination), or ask the assistant: *"Deliver finished files to our Cloudflare R2 bucket prepress-inbox, under filecheck/{orderId}."* Then run a test delivery.
 
 ## Webhooks
 
-Webhooks tell your own systems when something happens on your account: a job created, completed or delivered, a proof ready or approved, settings changed, credits running low. The assistant lists the events, creates the webhook for the ones you want, and sends it a signed test event to show what your receiver answers. Each call is a JSON POST signed with `X-FileCheck-Signature`; see [Webhooks](/server/webhooks) for verifying it.
+Webhooks tell your own systems when something happens on your account: a job created, completed or delivered, every line of an order ready, a proof approved, settings changed, credits running low. The assistant lists the events, creates the webhook for the ones you want, and sends it a signed test event to show what your receiver answers. Each call is a JSON POST signed with `X-FileCheck-Signature`; see [Webhooks](/server/webhooks) for verifying it, retries and payloads.
 
 ## For developers
 
