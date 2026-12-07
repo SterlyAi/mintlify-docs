@@ -51,6 +51,7 @@ Filecheck hosts the page, so it works with any cart. It shows only the items on 
 - **Your message:** **Upload Page Message** replaces the standard line above the items, shown exactly as you write it. Leave it empty to show the standard message, translated into each customer's language.
 - **Their language:** the page and the upload box follow the customer's browser language. Add `?lang=de` (or any two-letter code) to a link to choose one.
 - **Progress:** a line shows how many items are ready for print, and each item shows its state: **Needs artwork**, **Checking**, **Needs attention**, **Proof ready to approve** or **Ready for print**.
+- **The size ordered:** when your cart sends each line's size with the order, the file is checked against that size, and the item shows it under its name (for example *Qty 1 · 850 × 2000 mm*). See [Check each line at the size ordered](#check-each-line-at-the-size-ordered).
 
 ### How customers reach their order
 
@@ -94,29 +95,123 @@ Upload links work for 60 days. Signing in with the order number and email works 
 
 ## For developers
 
-<AccordionGroup>
-  <Accordion title="The Element: artworkTiming">
-    `Filecheck.mount` and `FILECHECK_ELEMENT_CONFIG` take `artworkTiming`: `'checkout'` (default), `'either'` or `'after_order'`. With `'either'` or `'after_order'` the Element reports `status: 'idle'` with `canProceed: true` before any upload, so a gated **Add to cart** stays enabled. On Shopify the value comes from the product's settings automatically. See [Create & mount](/element/create-and-mount#create-options).
-  </Accordion>
-  <Accordion title="Orders from your own cart">
-    Send each paid order to [`POST /orders/{id}`](/api-reference/orders/capture-an-order). For every line bought without a file, add `"awaitArtwork": true` and the line's `workflowId`, and send the order number customers see as `orderName`:
+### The Element: artworkTiming
+
+`Filecheck.mount` and `FILECHECK_ELEMENT_CONFIG` take `artworkTiming`: `'checkout'` (default), `'either'` or `'after_order'`. With `'either'` or `'after_order'` the Element reports `status: 'idle'` with `canProceed: true` before any upload, so a gated **Add to cart** stays enabled. On Shopify the value comes from the product's settings automatically. See [Create & mount](/element/create-and-mount#create-options).
+
+### Orders from your own cart
+
+For a custom or headless store, send each order to [`POST /orders/{id}`](/api-reference/orders/capture-an-order) from your server, with your secret key, once it is paid:
+
+```bash
+curl -X POST https://api.filecheck.io/orders/5550001 \
+  -H "Authorization: Bearer sk_live_…" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "orderId": "5550001",
+    "orderName": "#1001",
+    "status": "processing",
+    "customer": { "email": "pat@example.com" },
+    "items": [
+      { "itemId": "li_1", "name": "Business cards", "quantity": 250, "jobId": "job_…" },
+      {
+        "itemId": "li_2", "name": "Roll-up banner", "quantity": 1,
+        "awaitArtwork": true, "workflowId": "wf_…",
+        "context": { "artworkSize": { "width_mm": 850, "height_mm": 2000 }, "bleed": { "required_mm": 5 } }
+      }
+    ]
+  }'
+```
+
+| Field | What to send |
+| --- | --- |
+| `orderId` | Your order id, in the body **and** the path. The body's value is the one recorded. |
+| `orderName` | The order number customers see, such as `#1001`. They type it on the upload page. |
+| `customer.email` | The email used at checkout. Customers sign in to the upload page with it. |
+| `items[].itemId` | Your own line id. Keep it stable: a re-post matches lines by it, and it names the line on the upload page and in [`order.ready`](/server/webhooks#order-ready). |
+| `items[].jobId` | For a line whose file was uploaded on the product page: the `jobId` from the Element. |
+| `items[].awaitArtwork` + `workflowId` | For a line to upload later: `true` and the line's Workflow (`wf_…`). |
+| `items[].context` | Optional: the size and finish the line was ordered at. See below. |
+| `source` | Leave it out. It defaults to `wp` and is only a label: it works for any cart. |
+
+- **Send paid orders only**, or ones committed to (for example on hold for a bank transfer), so abandoned checkouts never get an upload page.
+- **Re-posting is safe.** Send the order again when it changes. Jobs already linked to its lines are kept.
+- The answer is `{ "success": true, "affectedJobIds": [ … ] }`: the product-page jobs this call linked to the order.
+
+Then call [`GET /orders/{id}/upload-link`](/api-reference/orders/get-an-order-upload-link) and put the returned `url` in your order emails. It answers `404` when no line of the order collects artwork after checkout.
+
+### Check each line at the size ordered
+
+Give a line a `context` and its file is checked against that size, not the defaults saved in the profile. It is the same object the Element takes: `artworkSize`, `bleed`, `safety`, `pageCount`, `fileCount` and `sheet`. See [Context keys](/element/create-and-mount#context-keys).
+
+- The upload page checks the line's file against it and shows the size under the item's name.
+- The context comes from your server, so the customer's browser can't change it.
+- **Re-posting the order** updates the context of lines not uploaded yet. Leave `context` out to keep the stored one; send `null` to clear it. A line already uploaded keeps the context its file was checked against.
+- **A context that doesn't fit the schema refuses the whole order** with `400` and code `invalid_context`, naming the line:
+
+```json
+{
+  "error": true,
+  "code": "invalid_context",
+  "message": "Invalid context on items[1] (itemId \"li_2\"): …",
+  "itemId": "li_2",
+  "param": "items[1].context"
+}
+```
+
+### Your own artwork page
+
+You can collect the artwork on your own site instead of linking to the hosted page. Mount one Element per line, with the order token.
+
+<Steps>
+  <Step title="Get the token and the lines (server)">
+    Call [`GET /orders/{id}/upload-link`](/api-reference/orders/get-an-order-upload-link) with your secret key. Besides the `url`, it returns the order `token` and each line still collected after checkout:
 
     ```json
     {
       "orderId": "5550001",
       "orderName": "#1001",
-      "status": "processing",
-      "customer": { "email": "pat@example.com" },
+      "url": "https://upload.filecheck.io/o/…",
+      "token": "…",
+      "status": "awaiting",
       "items": [
-        { "itemId": "1", "name": "Business cards", "quantity": 250, "jobId": "job_..." },
-        { "itemId": "2", "name": "Roll-up banner", "quantity": 1, "awaitArtwork": true, "workflowId": "wf_..." }
+        {
+          "itemId": "li_2", "name": "Roll-up banner", "quantity": 1, "jobId": null,
+          "workflowId": "wf_…",
+          "context": { "artworkSize": { "width_mm": 850, "height_mm": 2000 }, "bleed": { "required_mm": 5 } }
+        }
       ]
     }
     ```
 
-    Then call [`GET /orders/{id}/upload-link`](/api-reference/orders/get-an-order-upload-link) and put the returned `url` in your order emails. It answers `404` when nothing on the order waits for artwork. Only send orders that are paid or committed (for example on hold for a bank transfer), so abandoned checkouts never get an upload page.
-  </Accordion>
-  <Accordion title="Jobs created on the upload page">
-    A job created on the upload page is linked to its order straight away, so [`GET /jobs?orderId=`](/server/verify-jobs) and your [webhooks](/server/webhooks) see it like any other order job. Its `metaData` carries `intakeChannel: "order_page"` and the order line's `itemId`.
-  </Accordion>
-</AccordionGroup>
+    Pass `token` and `items` to your page. Never send the secret key to the browser.
+  </Step>
+  <Step title="Mount one Element per line (browser)">
+    ```js
+    const fc = Filecheck('pk_live_…');
+
+    for (const item of order.items) {
+      const intake = fc.elements.create('intake', {
+        workflowId: item.workflowId,
+        orderToken: order.token,
+        itemId: item.itemId,
+        ...(item.jobId ? { jobId: item.jobId } : {}), // resume a line already started
+        context: item.context,
+      });
+      intake.on('status', ({ status }) => showLineState(item.itemId, status));
+      intake.mount(`#artwork-${item.itemId}`);
+    }
+    ```
+
+    Each upload is linked to its order line as soon as it starts. When the line has a `context`, the server checks the file against it whatever the page sends, so passing `context` here only lets the Element show it straight away.
+  </Step>
+</Steps>
+
+- **Your publishable key** must belong to the same account and allow your site's domain.
+- **The token is valid for 60 days.** Each call returns a new one; earlier ones keep working until they expire.
+- **Treat the token like the link.** Anyone holding it can upload to that order, so show it only to the customer who placed it.
+- **Know when it's all in:** the [`order.ready`](/server/webhooks#order-ready) webhook fires once every line has finished.
+
+### Jobs created on the upload page
+
+A job created on the upload page, or on your own page with an order token, is linked to its order straight away, so [`GET /jobs?orderId=`](/server/verify-jobs) and your [webhooks](/server/webhooks) see it like any other order job. Its `metaData` carries `intakeChannel: "order_page"` and the order line's `itemId`.
