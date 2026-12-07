@@ -1,9 +1,20 @@
 ---
 title: "Configure a Connector"
-description: "Map facts Filecheck derives from a file onto your product page's own controls — no custom code."
+description: "Wire your product page to Filecheck in both directions: check files against the customer's choices, and send file facts back to your page — no custom code."
 ---
 
-A **Connector** maps facts Filecheck derives about a file (page count, dimensions, area) onto your product page's own controls (quantity, width, height, size). You author it in **Library → Connectors**; the [Element](/element/connectors) writes the values into the page on every status update. Connectors are independent Library objects — they don't affect whether a file passes, only what your store reads from it.
+A **Connector** wires your product page to Filecheck in both directions. You author it in **Library → Connectors** and the [Element](/element/connectors) runs it on the page.
+
+- **Read from my product page:** reads what the customer chooses (size, sides, finishing, pages) so their file is checked against the product they are buying. These entries **do** change whether a file passes.
+- **Send back to my product page:** writes facts Filecheck measured in the file (page count, dimensions, area) into your page's own controls (quantity, width, height), so the price follows the artwork. These entries don't change whether a file passes.
+
+## Read the customer's choices
+
+Each read entry says **What does the customer choose?** (width, height, size, pages, sides, files, finishing or paper) and **Where is it on your page?**. Filecheck finds the usual field for your shop platform, or you point to it with a selector. For choices such as finishing, set **What each choice requires**: a hemmed banner needs far more bleed than one trimmed to size.
+
+What the entries read becomes the context the file is checked against, exactly as if your page called [`setContext()`](/element/create-and-mount#tell-the-check-what-was-ordered). A context only adjusts checks the profile has switched on.
+
+## Send file facts back
 
 <Steps>
   <Step title="Create the connector">
