@@ -145,7 +145,7 @@ Then call [`GET /orders/{id}/upload-link`](/api-reference/orders/get-an-order-up
 Give a line a `context` and its file is checked against that size, not the defaults saved in the profile. It is the same object the Element takes: `artworkSize`, `bleed`, `safety`, `pageCount`, `fileCount` and `sheet`. See [Context keys](/element/create-and-mount#context-keys).
 
 - The upload page checks the line's file against it and shows the size under the item's name.
-- The context comes from your server, so the customer's browser can't change it.
+- The context comes from your server, so the customer's browser can't change it. You can still re-check the job from the dashboard.
 - **Re-posting the order** updates the context of lines not uploaded yet. Leave `context` out to keep the stored one; send `null` to clear it. A line already uploaded keeps the context its file was checked against.
 - **A context that doesn't fit the schema refuses the whole order** with `400` and code `invalid_context`, naming the line:
 

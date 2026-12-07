@@ -65,7 +65,7 @@ Values are made safe for paths, and an empty token drops its folder level. Custo
 
 ## Amazon S3 and Cloudflare R2
 
-An `s3` destination writes into an Amazon S3 bucket, or a bucket on S3-compatible storage such as Cloudflare R2. `access` decides how Filecheck gets in:
+An `s3` destination writes into an Amazon S3 bucket, or a bucket on S3-compatible storage such as Cloudflare R2. In the dashboard its type is **Amazon S3 / S3-compatible (R2)**. `access` decides how Filecheck gets in:
 
 | `access` | In the dashboard | How Filecheck writes |
 | --- | --- | --- |
@@ -75,11 +75,13 @@ An `s3` destination writes into an Amazon S3 bucket, or a bucket on S3-compatibl
 
 With access keys:
 
-- `endpoint` is the store's S3 API address, as an `https://` origin with no path. For R2: `https://<account id>.r2.cloudflarestorage.com` (`.eu.r2.cloudflarestorage.com` for an EU bucket). Leave it out for Amazon S3. It must be a public address.
+- `endpoint` is the store's S3 API address, as an `https://` origin with no path. For R2: `https://<account id>.r2.cloudflarestorage.com` (`.eu.r2.cloudflarestorage.com` for an EU bucket). Leave it out for Amazon S3. It must be a public address. The API refuses an endpoint with a path (`400`, `param: params.endpoint`). In the dashboard you can paste the bucket URL Cloudflare shows (`…/prepress-inbox`): it keeps the origin and fills **Bucket** for you.
 - `accessKeyId` and `secretAccessKey` are your key pair. For R2, create an R2 API token with **Object Read & Write** on the bucket. The secret is encrypted when saved and reads back as `********`.
 - `region` is `auto` for R2, and `auto` is the default when you set an endpoint. On Amazon S3 it is the bucket's region.
 - `forcePathStyle` puts the bucket in the path (`<endpoint>/<bucket>/…`) instead of the host name. Turn it on for stores that need it, such as MinIO, and for bucket names with dots. R2 takes either.
-- No ACL is sent to a custom endpoint, whatever `acl` says.
+- No ACL is sent to a custom endpoint, whatever `acl` says. The dashboard hides the ACL setting with access keys.
+
+The key fields (`endpoint`, `forcePathStyle`, `accessKeyId`, `secretAccessKey`) belong to access keys only. With `role` or `policy` the API refuses them, except as `null`. Switching an existing destination from access keys to `role` or `policy` removes the stored endpoint and keys.
 
 ```json
 {

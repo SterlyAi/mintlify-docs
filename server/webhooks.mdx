@@ -32,7 +32,7 @@ Send a test event with [`POST /webhooks/{id}/test`](/api-reference/webhooks/send
 | --- | --- |
 | `job.created` | A job is created. |
 | `job.status_changed` | A job's status changes. |
-| `job.completed` | A job reaches a final status. Once per job. |
+| `job.completed` | A job reaches a final status. Sent each time it completes, so again if a changed job completes a second time. |
 | `job.delivered` | A job's files reached at least one of its [delivery destinations](/mcp/delivery). |
 | `task.intake_completed` | A file finishes its intake checks. |
 | `task.stream_started` | A file moves on to the steps after intake, such as fixes and proofs. |
@@ -138,7 +138,7 @@ Because a retry can arrive after your endpoint already handled the first attempt
 
 ### job.completed
 
-The job as it finished, with every file (`tasks`), their steps and output files. A very large job drops step outputs, then file detail, and says `"truncated": true`; fetch the rest with [`GET /jobs/{id}`](/api-reference/jobs/get-a-job).
+The job as it finished, with every file (`tasks`), their steps and output files. It carries ids, statuses, outcomes and file types, never storage locations: fetch files with [`GET /jobs/{id}`](/api-reference/jobs/get-a-job).
 
 ```json
 {
@@ -152,7 +152,6 @@ The job as it finished, with every file (`tasks`), their steps and output files.
   "policy": { "onFail": "reject" },
   "metaData": { "itemId": "li_2", "intakeChannel": "order_page" },
   "taskIds": ["task_…"],
-  "sourceRefs": [{ "taskId": "task_…", "bucket": "…", "key": "…" }],
   "created": 1796650000,
   "finalized": "2026-12-07T10:15:00.000Z",
   "tasks": [{
@@ -161,11 +160,16 @@ The job as it finished, with every file (`tasks`), their steps and output files.
     "outcome": "pass",
     "mimeType": "application/pdf",
     "fileType": "pdf",
-    "outputArtifacts": [ … ],
+    "clientRef": null,
+    "source": "…",
+    "originalArtifact": { "role": "…", "kind": "…", "mimeType": "application/pdf", "sizeBytes": 482113 },
+    "outputArtifacts": [{ "role": "…", "kind": "…", "label": "…", "stepId": "…", "stepType": "autofix", "mimeType": "application/pdf", "sizeBytes": 501872 }],
     "steps": [{ "id": "…", "type": "preflight", "status": "done", "outcome": "pass", "reason": null, "outputs": [ … ], "ended": "…" }]
   }]
 }
 ```
+
+A payload over 200 KB is cut down and marked `"truncated": true`. In order, it drops the step `outputs`, then each file's detail (keeping `id`, `status`, `outcome`, `mimeType`, `fileType`, `clientRef`), then `metaData` and `taskIds`. If it is still too big, only `id`, `status`, `outcome`, `orderId` and `truncated` are sent.
 
 ### job.delivered
 
@@ -213,8 +217,8 @@ Sent once per order, when every line Filecheck tracks for it has finished. Use i
 An order is ready when:
 
 - every line collected [after checkout](/configuration/artwork-after-checkout) has a file, and
-- every job linked to the order (those lines, and files uploaded on the product page) has finished processing, and
-- where a job's Workflow delivers to destinations, delivery has run.
+- every job linked to the order (those lines, and files uploaded on the product page) has finished: status `done` and, for a Workflow, its last step run. A job with no Workflow counts once it is done, unless its outcome is `fail` (the customer may still replace that file), and
+- where a job's Workflow delivers to destinations, delivery has run. A delivery that failed at every destination still counts; the line says `delivered: false`.
 
 In `items`:
 
@@ -222,7 +226,7 @@ In `items`:
 - `delivered` is `true` when at least one destination received the files, `false` when delivery ran and none did, and `null` when the Workflow has no destinations.
 - `itemId` is `null` for a product-page job whose order line had no `itemId`.
 
-A job that stops with an error holds the order back. The order must have reached Filecheck, through a store plugin or [`POST /orders/{id}`](/api-reference/orders/capture-an-order). Sending it again never fires `order.ready` twice.
+A job that ended in an error or was skipped never counts, so its order waits and `order.ready` is not sent. The order must have reached Filecheck, through a store plugin or [`POST /orders/{id}`](/api-reference/orders/capture-an-order). Sending it again never fires `order.ready` twice.
 
 ### Other events
 
@@ -241,7 +245,7 @@ A job that stops with an error holds the order back. The order must have reached
 
 ## The per-job webhook
 
-`POST /jobs` also takes a `webhook` for that one job: `{ "url": "…", "headers": { … } }`. It is called once when the job reaches a final status, with the same body as `job.completed`.
+`POST /jobs` also takes a `webhook` for that one job: `{ "url": "…", "headers": { … } }`. It is called once when the job reaches a final status, with the same job summary as `job.completed`, plus internal storage references (`sourceRefs`, `fileRef`, artifact buckets and keys) that the account event leaves out.
 
 It is not the same as an account webhook:
 

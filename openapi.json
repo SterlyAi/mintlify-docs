@@ -4561,7 +4561,7 @@
           "Webhooks"
         ],
         "summary": "List webhook events",
-        "description": "Every event a webhook can subscribe to.",
+        "description": "Every event a webhook can subscribe to. `job.completed` is sent each time a job completes (again after a patched job completes). `order.ready` is sent once per order when every line has a job that ran its workflow: a failed delivery counts as run (`delivered: false`), a job that errored or was skipped holds it back. `proof.ready` is not sent yet.",
         "responses": {
           "200": {
             "description": "OK",
@@ -8747,6 +8747,29 @@
               {
                 "if": {
                   "properties": {
+                    "access": {
+                      "enum": [
+                        "role",
+                        "policy"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "access"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "endpoint": false,
+                    "forcePathStyle": false,
+                    "accessKeyId": false,
+                    "secretAccessKey": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
                     "region": {
                       "const": "auto"
                     }
@@ -8785,7 +8808,7 @@
                   "policy",
                   "keys"
                 ],
-                "description": "How FileCheck gets write access. role (recommended on Amazon S3): assume roleArn with externalId. policy: the bucket policy grants FileCheck's AWS account directly; roleArn is then ignored. keys: write with the shop's own accessKeyId and secretAccessKey (required with an endpoint, e.g. Cloudflare R2, which has no roles); roleArn and externalId are then ignored. Omitted: keys when endpoint or both access keys are set, else role when roleArn is set, else policy."
+                "description": "How FileCheck gets write access. role (recommended on Amazon S3): assume roleArn with externalId. policy: the bucket policy grants FileCheck's AWS account directly; roleArn is then ignored. keys: write with the shop's own accessKeyId and secretAccessKey (required with an endpoint, e.g. Cloudflare R2, which has no roles); roleArn and externalId are then ignored. With role or policy, endpoint, forcePathStyle and the access keys are refused (send null to remove them when switching). Omitted: keys when endpoint or both access keys are set, else role when roleArn is set, else policy."
               },
               "endpoint": {
                 "type": "string",
@@ -16438,7 +16461,7 @@
       },
       "Webhook": {
         "title": "Webhook",
-        "description": "An HTTPS endpoint FileCheck calls when events happen on your account: jobs created, completed or delivered, proofs ready or approved, settings changed, credits running low. Each call is a JSON POST signed with X-FileCheck-Signature (the hex HMAC-SHA256 of the raw body, keyed with your Auth Key). Delivery is attempted once; the webhook records the last status it got.",
+        "description": "An HTTPS endpoint FileCheck calls when events happen on your account: jobs created, completed or delivered, orders ready, proofs approved, settings changed, credits running low. Each call is a JSON POST signed with X-FileCheck-Signature (the hex HMAC-SHA256 of the raw body, keyed with your Auth Key). Each call waits up to 5 seconds for an answer. A 5xx, 429, timeout or network error is retried, up to 3 attempts in all (2 s, then 4 s, apart); any other 4xx is not retried. The webhook records the last status it got.",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -19224,6 +19247,10 @@
           },
           "group": {
             "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "When the event is sent, where that needs saying. Absent on most events."
           }
         }
       },

@@ -126,7 +126,7 @@ const responseOnly = {
   Deleted: { type: 'object', properties: { id: { type: 'string' }, deleted: { type: 'boolean', const: true } } },
   DestinationTest: { type: 'object', description: 'What the test delivery did: whether it connected and wrote the sample file, and the error when it did not.', additionalProperties: true },
   WebhookTest: { type: 'object', properties: { ok: { type: 'boolean' }, status: { type: ['integer', 'null'], description: 'The HTTP status your endpoint answered.' }, error: { type: ['string', 'null'] } } },
-  WebhookEvent: { type: 'object', properties: { key: { type: 'string' }, label: { type: 'string' }, group: { type: 'string' } } },
+  WebhookEvent: { type: 'object', properties: { key: { type: 'string' }, label: { type: 'string' }, group: { type: 'string' }, description: { type: 'string', description: 'When the event is sent, where that needs saying. Absent on most events.' } } },
   StoreProduct: {
     type: 'object',
     properties: {
