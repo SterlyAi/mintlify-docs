@@ -87,15 +87,15 @@ Client options: `new FilecheckClient('sk_…', ['base_url', 'timeout', 'max_retr
 $event = \Filecheck\Webhook\Webhooks::constructEvent(
     file_get_contents('php://input'),   // always the raw body
     $_SERVER['HTTP_X_FILECHECK_SIGNATURE'] ?? null,
-    null,
-    ['verify' => false],
-);
+    getenv('FILECHECK_AUTH_KEY'),        // your account's Auth Key
+); // throws WebhookSignatureException when the signature doesn't match
+$name = $_SERVER['HTTP_X_FILECHECK_EVENT'] ?? ''; // e.g. 'job.completed', 'order.ready'
 if ($event->type === \Filecheck\Data\WebhookEvent::TYPE_JOB_COMPLETED) {
     // $event->payload — id, status, outcome, tasks, …
 }
 ```
 
-In Laravel, exempt the route from CSRF and use `$request->getContent()` for the raw body. Webhook [signature verification](/server/webhooks) is not yet live; `['verify' => false]` is the explicit, temporary opt-in for unsigned payloads, and the helper is designed so verification becomes the default without a breaking change once the signing scheme ships.
+In Laravel, exempt the route from CSRF and use `$request->getContent()` for the raw body. Account webhooks are [signed](/server/webhooks#verify-the-signature) with your Auth Key. `$event->type` is read from the payload's shape and knows `job.completed` and `job.created`; for every other event use the `X-FileCheck-Event` header. The [per-job `webhook`](/server/webhooks#the-per-job-webhook) on `POST /jobs` is not signed: parse it with `['verify' => false]` and authenticate it with your own headers.
 
 ## Errors and retries
 
