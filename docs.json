@@ -200,7 +200,8 @@
             "pages": [
               "POST /uploads",
               "POST /orders/{id}",
-              "GET /orders/{id}/upload-link"
+              "GET /orders/{id}/upload-link",
+              "POST /orders/{id}/reopen"
             ]
           },
           {
