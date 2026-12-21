@@ -100,7 +100,7 @@ Once a proof is approved, the file is locked: the customer can't change it. If y
 - **In the dashboard:** open the job and click **Reopen for new artwork**. The customer gets the **Upload Your Artwork** email when it's on.
 - **From your system:** call [`POST /orders/{id}/reopen`](#reopen-a-line-from-your-system).
 
-This works for lines uploaded after checkout and for lines uploaded on the product page. The new file is checked on the same Workflow and against the same size and finish. The old job keeps its files and deliveries, but is no longer one of the order's lines. [`order.ready`](/server/webhooks#order-ready) fires again once the new file has finished.
+This works for lines uploaded after checkout and for lines uploaded on the product page. The new file is checked on the same Workflow and against the same size and finish, and **it isn't charged**: the line was charged once already. The old job keeps its files and deliveries but is no longer one of the order's lines: on the Orders page it moves under **replaced**, and each job links to the other. [`order.ready`](/server/webhooks#order-ready) fires again once the new file has finished.
 
 ## For developers
 
@@ -244,6 +244,7 @@ The answer is the same as [`GET /orders/{id}/upload-link`](/api-reference/orders
 - Re-posting the order afterwards keeps the line open, even when it still names the old job.
 - `409` `proof_not_approved` before the line's proof is approved: the customer can still replace the file on the upload page. `409` `job_in_progress` while its job is still processing.
 - Key your own records on `job.delivered` and `itemId`: the new job delivers like any other, and `order.ready` lists it in place of the old one.
+- On jobs (`GET /jobs/{id}`, `GET /jobs?orderId=`), a replaced job has `replaced: true`, `reopenedAt` and `replacedByJobId`; its replacement has `replacesJobId`.
 
 ### Jobs created on the upload page
 
