@@ -93,6 +93,15 @@ Both are off by default. They go out through your own mail server when one is se
 
 Upload links work for 60 days. Signing in with the order number and email works for 90 days after the order.
 
+## Ask for a new file after approval
+
+Once a proof is approved, the file is locked: the customer can't change it. If your prepress team later finds a problem, reopen that line, and the customer uploads a new file for it on the upload page.
+
+- **In the dashboard:** open the job and click **Reopen for new artwork**. The customer gets the **Upload Your Artwork** email when it's on.
+- **From your system:** call [`POST /orders/{id}/reopen`](#reopen-a-line-from-your-system).
+
+This works for lines uploaded after checkout and for lines uploaded on the product page. The new file is checked on the same Workflow and against the same size and finish. The old job keeps its files and deliveries, but is no longer one of the order's lines. [`order.ready`](/server/webhooks#order-ready) fires again once the new file has finished.
+
 ## For developers
 
 ### The Element: artworkTiming
@@ -211,6 +220,30 @@ You can collect the artwork on your own site instead of linking to the hosted pa
 - **The token is valid for 60 days.** Each call returns a new one; earlier ones keep working until they expire.
 - **Treat the token like the link.** Anyone holding it can upload to that order, so show it only to the customer who placed it.
 - **Know when it's all in:** the [`order.ready`](/server/webhooks#order-ready) webhook fires once every line has finished.
+
+### Reopen a line from your system
+
+When a file turns out to be unusable after it was approved, set its line back to needing artwork with your secret key:
+
+```bash
+curl -X POST https://api.filecheck.io/orders/V-1001/reopen \
+  -H "Authorization: Bearer $FILECHECK_SECRET_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "itemId": "L123", "jobId": "job_01ABC...", "notify": true }'
+```
+
+| Field | |
+| --- | --- |
+| `itemId` | The line, as you sent it on `POST /orders/{id}`. |
+| `jobId` | The job you are replacing. With `itemId`, it makes a retry safe: a line that has since got a different job is refused with `409` `job_mismatch` instead of being reopened again. On its own, it finds the line. |
+| `context` | Optional new context for the line. Leave it out to keep the one it had. |
+| `notify` | `true` to send the customer the **Upload Your Artwork** email again, when it's on. |
+
+The answer is the same as [`GET /orders/{id}/upload-link`](/api-reference/orders/get-an-order-upload-link) gives (`url`, `token`, the lines), plus `reopened` (`false` when the line was already open) and `replacedJobId`. Mount the Element with the `token` and the `itemId` on your own page, or send the customer the `url`.
+
+- Re-posting the order afterwards keeps the line open, even when it still names the old job.
+- `409` `proof_not_approved` before the line's proof is approved: the customer can still replace the file on the upload page. `409` `job_in_progress` while its job is still processing.
+- Key your own records on `job.delivered` and `itemId`: the new job delivers like any other, and `order.ready` lists it in place of the old one.
 
 ### Jobs created on the upload page
 

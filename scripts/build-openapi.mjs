@@ -123,6 +123,21 @@ const RecordFields = {
 
 // Response shapes that have no request schema.
 const responseOnly = {
+  Account: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: 'The account id.' },
+      name: { type: 'string', description: 'The account name.' },
+      credits: {
+        type: 'object',
+        properties: {
+          left: { type: ['number', 'null'], description: 'Credits left; null when the balance can\'t be read just now.' },
+          low: { type: 'boolean', description: 'At most 10% of the credits given are left (never fewer than 5).' },
+          blocked: { type: 'boolean', description: 'New files are refused until credits are added. Never true on a subscription.' },
+        },
+      },
+    },
+  },
   Deleted: { type: 'object', properties: { id: { type: 'string' }, deleted: { type: 'boolean', const: true } } },
   DestinationTest: { type: 'object', description: 'What the test delivery did: whether it connected and wrote the sample file, and the error when it did not.', additionalProperties: true },
   WebhookTest: { type: 'object', properties: { ok: { type: 'boolean' }, status: { type: ['integer', 'null'], description: 'The HTTP status your endpoint answered.' }, error: { type: ['string', 'null'] } } },
@@ -280,6 +295,22 @@ const spec = {
         },
       },
     },
+    '/orders/{id}/reopen': {
+      post: {
+        tags: ['Orders'],
+        summary: 'Reopen an order line',
+        description: 'Sets one line of an order back to needing artwork, for when a file turns out to be unusable after it was approved (its job is locked by then). The customer uploads again on the [upload page](https://filecheck.io/docs/configuration/artwork-after-checkout#ask-for-a-new-file-after-approval), or on your own page with the returned `token` and the `itemId`, on the line\'s workflow and held to its context. Works for lines uploaded after checkout and for lines uploaded on the product page.\n\nThe old job keeps its files and deliveries but is no longer one of the order\'s lines, and [`order.ready`](https://filecheck.io/docs/server/webhooks#order-ready) fires again once the new upload has finished. Posting the order again afterwards keeps the line open, even when it still names the old job.\n\nReopening a line that is already open changes nothing (`reopened: false`). Pass the `jobId` you are replacing to make a retry safe: a line that has since got a different job is refused with `409` `job_mismatch`.',
+        parameters: [{ name: 'id', in: 'path', required: true, description: 'Your order id, as sent to `POST /orders/{id}`.', schema: { type: 'string' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/OrderReopenRequest' } } } },
+        responses: {
+          '200': { description: 'The line is open for new artwork', content: json('#/components/schemas/OrderReopen') },
+          '400': { description: '`invalid_request` (no `itemId` or `jobId`) or `invalid_context`', content: json('#/components/schemas/Error') },
+          '404': { description: '`order_not_found` or `item_not_found`', content: json('#/components/schemas/Error') },
+          '409': { description: '`job_mismatch` (the line has a different job now), `proof_not_approved` (the customer can still replace the file), `job_in_progress` (its job is still processing), `not_reopenable` (the line was checked without a workflow) or `line_changed` (retry)', content: json('#/components/schemas/Error') },
+          '401': errorResponses['401'],
+        },
+      },
+    },
     ...generatedPaths,
   },
   components: {
@@ -357,6 +388,30 @@ const spec = {
           itemId: { type: ['string', 'null'], description: 'The `itemId` of the line at fault.' },
           param: { type: 'string', description: 'Where it is, for example `items[1].context`.' },
         },
+      },
+      OrderReopenRequest: {
+        type: 'object', additionalProperties: false,
+        description: 'Which line to reopen: `itemId`, `jobId`, or both.',
+        properties: {
+          itemId: { type: 'string', description: 'The line, as you sent it on `POST /orders/{id}` (`items[].itemId`).' },
+          jobId: { type: 'string', description: 'The job you are replacing. With `itemId` it is a guard: a line that has since got a different job is refused with `409` `job_mismatch`. On its own, it finds the line.' },
+          context: { $ref: '#/components/schemas/OrderLineContext', description: 'A new context for the line. Leave it out to keep the one it had.' },
+          notify: { type: 'boolean', default: false, description: 'Send the customer the "Upload your artwork" email again (when the store has it on).' },
+        },
+      },
+      OrderReopen: {
+        allOf: [
+          { $ref: '#/components/schemas/OrderUploadLink' },
+          {
+            type: 'object',
+            properties: {
+              itemId: { type: 'string', description: 'The line reopened.' },
+              reopened: { type: 'boolean', description: 'False when the line was already open: nothing changed.' },
+              replacedJobId: { type: ['string', 'null'], description: 'The job the line no longer uses; null when it was already open.' },
+              notified: { type: 'boolean', description: 'Whether the "Upload your artwork" email was sent.' },
+            },
+          },
+        ],
       },
       OrderUploadLink: {
         type: 'object',

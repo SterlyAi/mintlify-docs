@@ -3,6 +3,10 @@ title: "Changelog"
 description: "Notable changes to the Filecheck Element and API."
 ---
 
+<Update label="December 2026" description="Reopen an order line">
+  - **Ask for a new file after approval:** [`POST /orders/{id}/reopen`](/api-reference/orders/reopen-an-order-line), or **Reopen for new artwork** on a job in the dashboard, sets an approved order line back to needing artwork. The customer uploads again on the upload page, and `order.ready` fires again once the new file has finished. See [Ask for a new file after approval](/configuration/artwork-after-checkout#ask-for-a-new-file-after-approval).
+</Update>
+
 <Update label="December 2026" description="Order context, order.ready, signed webhooks, Cloudflare R2">
   - **Check against what was ordered:** the Element takes a [`context`](/element/create-and-mount#tell-the-check-what-was-ordered) create option and a `setContext()` method, so a file is checked at the size, page count and finish the customer chose. A `context` event reports changes.
   - **Per-line size on orders:** [`POST /orders/{id}`](/api-reference/orders/capture-an-order) takes `items[].context`. The upload page checks each line against it and shows the size. A bad context is refused with `400` `invalid_context`.
